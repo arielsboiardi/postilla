@@ -23,20 +23,6 @@ struct IncrementalWriter {
             Serializer.indirect(id, object, to: &out)
         }
 
-        // A file whose cross-reference was rebuilt: list every object in use, so that
-        // readers never consult the damaged section (no /Prev).
-        let complete = file.wasRepaired
-        var compressed: [Int: (stream: Int, index: Int)] = [:]
-        if complete {
-            for number in file.objectNumbers where entries[number] == nil && document.freedObjects.first(where: { $0.number == number }) == nil {
-                switch file.entry(number) {
-                case .inUse(let offset, let generation)?: entries[number] = .used(offset: offset, generation: generation)
-                case .compressed(let stream, let index)?: compressed[number] = (stream, index)
-                default: break
-                }
-            }
-        }
-
         // Freed objects: generation + 1, linked through object 0 (7.5.4).
         let freed = document.freedObjects
         for (i, f) in freed.enumerated() {
@@ -51,9 +37,9 @@ struct IncrementalWriter {
             trailer[key] = value
         }
         trailer["ID"] = Self.identifier(previous: t["ID"], seed: out)
-        if !complete { trailer["Prev"] = .integer(file.lastSectionOffset) }
+        trailer["Prev"] = .integer(file.lastSectionOffset)
 
-        let useStream = file.lastSectionKind == .stream || !compressed.isEmpty
+        let useStream = file.lastSectionKind == .stream
         let sectionOffset = base + out.count
         if useStream {
             let number = document.reserveNumber()
@@ -62,23 +48,18 @@ struct IncrementalWriter {
             let maxOffset = sectionOffset
             var width = 1
             while maxOffset >> (8 * width) > 0 { width += 1 }
-            width = max(width, (compressed.values.map(\.stream).max() ?? 0) > 0xFFFF ? 4 : width)
             var rows: [UInt8] = []
             var index: [PDFObject] = []
-            let numbers = Set(entries.keys).union(compressed.keys).sorted()
+            let numbers = entries.keys.sorted()
             for run in Self.runs(numbers) {
                 index += [.integer(run.first!), .integer(run.count)]
                 for number in run {
                     func put(_ value: Int, _ bytes: Int) {
                         for k in stride(from: bytes - 1, through: 0, by: -1) { rows.append(UInt8((value >> (8 * k)) & 0xFF)) }
                     }
-                    if let c = compressed[number] {
-                        put(2, 1); put(c.stream, width); put(c.index, 2)
-                    } else {
-                        switch entries[number]! {
-                        case .used(let offset, let generation): put(1, 1); put(offset, width); put(generation, 2)
-                        case .free(let next, let generation): put(0, 1); put(next, width); put(generation, 2)
-                        }
+                    switch entries[number]! {
+                    case .used(let offset, let generation): put(1, 1); put(offset, width); put(generation, 2)
+                    case .free(let next, let generation): put(0, 1); put(next, width); put(generation, 2)
                     }
                 }
             }

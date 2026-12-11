@@ -299,6 +299,67 @@ final class EditedCopyTests: XCTestCase {
         ]), "a page listed twice")
     }
 
+    /// A copy made from `data` by `edit` (through Palimpsest, so object numbers stay), and
+    /// the original with the copy's changes to `changed` adopted.
+    private func adopt(_ data: Data, changed: Set<Int>, edit: (Document) throws -> Void) throws -> Document {
+        let editor = try Document(data: data)
+        try edit(editor)
+        let copy = try Document(data: try editor.savedData())
+        let document = try Document(data: data)
+        try document.adoptEdits(from: copy, pages: try copy.pages.map { page in
+            PageCorrespondence(page: page.id, annotations: try page.annotationIDs.map {
+                changed.contains($0.number) ? .changed($0) : .unchanged($0)
+            })
+        })
+        return document
+    }
+
+    private func setKey(_ key: PDFName, of number: Int, to value: PDFObject?, in document: Document) {
+        var d = document.object(ObjectID(number)).dictionaryValue!
+        d[key] = value
+        document.set(ObjectID(number), to: .dictionary(d))
+    }
+
+    func testPopupsOpenFlagIsABoolean() throws {
+        let data = try Fixtures.data("classic.pdf")
+        let popup = try XCTUnwrap(try Document(data: data).page(at: 0).annotations.first { $0.subtype == "Popup" }?.id)
+        let document = try adopt(data, changed: [popup.number]) { setKey("Open", of: popup.number, to: .integer(1), in: $0) }
+        XCTAssertEqual(document.object(popup).dictionaryValue?["Open"], .bool(true))
+    }
+
+    func testChoiceFieldsSelectionFollowsItsValue() throws {
+        let opened = try Opened("form.pdf")
+        let country = try XCTUnwrap(opened.pdf.page(at: 0)?.annotations.first { opened.id(of: $0)?.number == 30 })
+        country.widgetStringValue = "Italy"
+        let saved = try opened.save(changed: [country])
+        try checkSaved(saved, original: opened.data, name: "adopt choice.pdf")
+        let field = try XCTUnwrap(try Document(data: saved).object(ObjectID(30)).dictionaryValue)
+        XCTAssertEqual(field["V"]?.textValue, "Italy")
+        XCTAssertEqual(field["I"], .array([.integer(0)]))
+
+        XCTAssertEqual(Document.selectedIndices(of: .text("fr"), options: [.text("Italy"), .array([.text("fr"), .text("France")])]),
+                       .array([.integer(1)]))
+        XCTAssertNil(Document.selectedIndices(of: .text("Spain"), options: [.text("Italy")]))
+        XCTAssertNil(Document.selectedIndices(of: nil, options: [.text("Italy")]))
+    }
+
+    func testRichTextValueGoesWithTheOldValue() throws {
+        let original = try Document(data: try Fixtures.data("form.pdf"))
+        setKey("RV", of: 10, to: .text("<body><p>Dr</p></body>"), in: original)
+        let data = try original.savedData()
+        let document = try adopt(data, changed: [10]) { setKey("V", of: 10, to: .text("Prof"), in: $0) }
+        let field = try XCTUnwrap(document.object(ObjectID(10)).dictionaryValue)
+        XCTAssertEqual(field["V"]?.textValue, "Prof")
+        XCTAssertNil(field["RV"])
+    }
+
+    func testRefusesToChangeASignatureField() throws {
+        let data = try Fixtures.data("signed.pdf")
+        XCTAssertThrowsError(try adopt(data, changed: [39]) { setKey("V", of: 39, to: nil, in: $0) }) { error in
+            XCTAssertEqual(error as? PalimpsestError, .refused("signature fields can't be changed"))
+        }
+    }
+
     func testRefusesToRemoveAFormField() throws {
         let data = try Fixtures.data("form.pdf")
         let document = try Document(data: data)

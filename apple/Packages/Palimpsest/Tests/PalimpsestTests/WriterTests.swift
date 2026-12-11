@@ -63,15 +63,20 @@ final class WriterTests: XCTestCase {
         XCTAssertEqual(try Document(data: original).savedData(), original)
     }
 
-    func testDamagedFilesGetACompleteSection() throws {
+    /// A file that needed repair gets no update (other readers may read it otherwise than
+    /// the scan did); it can be written whole.
+    func testDamagedFilesAreOnlyWrittenWhole() throws {
         for name in Fixtures.damaged {
             let original = try Fixtures.data(name)
             let document = try Document(data: original)
             try document.page(at: 0).addAnnotation(Annotation.text(rect: CGRect(x: 10, y: 10, width: 20, height: 20), contents: "after repair"))
-            let saved = try document.savedData()
-            try checkSaved(saved, original: original, name: "repaired " + name, samePages: false)
-            let tail = String(decoding: saved.suffix(from: original.count), as: UTF8.self)
-            XCTAssertFalse(tail.contains("/Prev"), "\(name): a repaired file's section stands alone")
+            XCTAssertThrowsError(try document.savedData(), name) { error in
+                guard case PalimpsestError.damaged = error else { return XCTFail("\(name): \(error)") }
+            }
+            let whole = try document.rewrittenData()
+            let back = try Document(data: whole)
+            XCTAssertFalse(back.file!.wasRepaired, name)
+            XCTAssertEqual(try back.page(at: 0).annotations.compactMap(\.contents), ["A note", "after repair"], name)
         }
     }
 

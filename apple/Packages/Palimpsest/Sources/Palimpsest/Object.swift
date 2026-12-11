@@ -283,6 +283,9 @@ public enum PalimpsestError: Error, Equatable, CustomStringConvertible {
     case refused(String)
     /// The written file didn't read back as written; nothing should be saved.
     case verificationFailed(String)
+    /// The file needed repair to be read: it can't take an incremental update
+    /// (`rewrittenData()` writes it whole).
+    case damaged(String)
 
     public var description: String {
         switch self {
@@ -293,6 +296,7 @@ public enum PalimpsestError: Error, Equatable, CustomStringConvertible {
         case .badObject(let id, let why): return "Object \(id.number) \(id.generation): \(why)"
         case .refused(let why): return "Refused: \(why)"
         case .verificationFailed(let why): return "The saved file didn't check out: \(why)"
+        case .damaged(let why): return "The file is damaged (\(why)): it can only be written whole."
         }
     }
 }

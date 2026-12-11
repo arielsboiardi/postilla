@@ -287,6 +287,11 @@ extension Document {
         for key in Self.keysKeptFromOriginal where adopted[key] == nil {
             if let value = ours[key] { adopted[key] = value }
         }
+        // /Open is a boolean (Table 186); some writers put 1 or 0, which others read as
+        // closed.
+        if let open = adopted["Open"], open.boolValue == nil {
+            adopted["Open"] = .bool((resolve(open).numberValue ?? 0) != 0)
+        }
         // Rich text is kept only while the plain text it goes with is the same.
         if adopted["RC"] == nil, let rc = ours["RC"],
            resolve(ours["Contents"] ?? .null).textValue == copy.resolve(theirs["Contents"] ?? .null).textValue {
@@ -299,6 +304,10 @@ extension Document {
     /// field's value. The rest of the widget and its field stay the original's.
     private func adoptWidget(_ theirs: PDFDictionary, of copy: Document, into id: ObjectID, ours: PDFDictionary,
                              importer: ObjectImporter) throws {
+        // A signature's value is the signature: never taken from a copy.
+        if fieldValue("FT", of: ours)?.nameValue == "Sig" {
+            throw PalimpsestError.refused("signature fields can't be changed")
+        }
         var widget = ours
         widget["AS"] = theirs["AS"].map { copy.resolve($0) }.flatMap { $0.nameValue.map(PDFObject.name) }
         let states = stateDrawings(ours, in: self)
@@ -329,14 +338,59 @@ extension Document {
         }
         let newValue = inheritedValue(from: theirs, in: copy).map { importer.importValue($0) }
         if newValue != inheritedValue(from: ours, in: self) {
-            if ours["T"] != nil || ours.reference("Parent") == nil {
-                widget["V"] = newValue
-            } else if let parent = ours.reference("Parent"), var field = object(parent).dictionaryValue {
+            // What else describes the value goes with it (12.7.5): a rich-text value
+            // (/RV) is the old text's, and a choice field's selected items (/I) are
+            // worked out again from the new value.
+            func setValue(in field: inout PDFDictionary) {
                 field["V"] = newValue
+                field["RV"] = nil
+                if field["I"] != nil || fieldValue("FT", of: ours)?.nameValue == "Ch" {
+                    let options = fieldValue("Opt", of: ours).map(resolve)?.arrayValue ?? []
+                    field["I"] = Self.selectedIndices(of: newValue.map(resolve), options: options.map(resolve))
+                }
+            }
+            if ours["T"] != nil || ours.reference("Parent") == nil {
+                setValue(in: &widget)
+            } else if let parent = ours.reference("Parent"), var field = object(parent).dictionaryValue {
+                setValue(in: &field)
                 set(parent, to: .dictionary(field))
             }
         }
         set(id, to: .dictionary(widget))
+    }
+
+    /// A field attribute of a widget, inherited from its field and that field's parents
+    /// (12.7.4.1, Table 226).
+    private func fieldValue(_ key: PDFName, of widget: PDFDictionary) -> PDFObject? {
+        var d: PDFDictionary? = widget
+        var depth = 0
+        while let current = d, depth < 32 {
+            if let v = current[key] { return v }
+            d = current.reference("Parent").flatMap { object($0).dictionaryValue }
+            depth += 1
+        }
+        return nil
+    }
+
+    /// /I for a choice field with `value` (Table 233): the indices, in ascending order, of
+    /// the options whose export value is the value or one of its values; nil when the value
+    /// is none of them (a combo box's own text) or there is no value.
+    static func selectedIndices(of value: PDFObject?, options: [PDFObject]) -> PDFObject? {
+        let values: [String]
+        switch value {
+        case .array(let items)?: values = items.compactMap(\.textValue)
+        case let v?: values = v.textValue.map { [$0] } ?? []
+        case nil: values = []
+        }
+        guard !values.isEmpty else { return nil }
+        // An option is a text, or an array of its export value and its text.
+        let exports = options.map { option -> String? in
+            if case .array(let pair) = option { return pair.first?.textValue }
+            return option.textValue
+        }
+        let indices = exports.enumerated().filter { $0.element.map(values.contains) == true }.map(\.offset)
+        guard indices.count == values.count else { return nil }
+        return .array(indices.map { .integer($0) })
     }
 
     /// A widget's normal drawings by state (/AP /N as a dictionary, not a single stream).

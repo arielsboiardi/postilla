@@ -151,6 +151,11 @@ public final class Document: ObjectSource {
     public func incrementalUpdate() throws -> Data {
         guard let file else { throw PalimpsestError.refused("a new document has no file to update: use rewrittenData()") }
         if file.isEncrypted { throw PalimpsestError.encrypted }
+        // Other readers may read a damaged file otherwise than the repair scan did (an
+        // older revision of an object, say). An update on top would make every reader
+        // take the scan's reading, objects the editor never touched included; a file
+        // that needed repair is written whole, when the app decides to.
+        if file.wasRepaired { throw PalimpsestError.damaged(file.warnings.first ?? "its cross-reference is damaged") }
         return Data(IncrementalWriter(document: self, file: file).write())
     }
 
