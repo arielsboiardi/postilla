@@ -9,6 +9,8 @@ import Foundation
 struct IncrementalWriter {
     let document: Document
     let file: PDFFile
+    /// Changed objects not to write (see `Document.leftOut`).
+    var leavingOut: Set<Int> = []
 
     func write() -> [UInt8] {
         var out: [UInt8] = []
@@ -18,7 +20,7 @@ struct IncrementalWriter {
         enum Entry { case used(offset: Int, generation: Int), free(next: Int, generation: Int) }
         var entries: [Int: Entry] = [:]
 
-        for (id, object) in document.changedObjects {
+        for (id, object) in document.changedObjects where !leavingOut.contains(id.number) {
             entries[id.number] = .used(offset: base + out.count, generation: id.generation)
             Serializer.indirect(id, object, to: &out)
         }

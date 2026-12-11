@@ -2,6 +2,7 @@
 //
 // A file and the changes made to it.
 
+import CryptoKit
 import Foundation
 
 /// Something objects can be read from: a file as it is, or a document with its changes.
@@ -53,6 +54,12 @@ public final class Document: ObjectSource {
     var trailerChanges: [PDFName: PDFObject] = [:]
     private(set) var nextNumber: Int
     private var pageCache: [ObjectID]?
+    /// Objects added before a save that it didn't write (nothing it wrote referred to
+    /// them), by number: an undo that brings back what refers to one brings it back too.
+    private var keptAside: [Int: (generation: Int, object: PDFObject)] = [:]
+    /// Streams that refer to nothing (colour profiles, fonts, images), by content, that
+    /// imports share (see `ObjectImporter`).
+    private var sharedStreams: [SHA256.Digest: ObjectID] = [:]
 
     public convenience init(file: PDFFile) {
         self.init(file: Optional(file))
@@ -143,8 +150,56 @@ public final class Document: ObjectSource {
         other.freed = freed
         other.trailerChanges = trailerChanges
         other.nextNumber = nextNumber
+        other.keptAside = keptAside
+        other.sharedStreams = sharedStreams
         return other
     }
+
+    /// The document read from `data`, the file this document was saved as, with what
+    /// undo needs of this one: the objects added here that the save left out, and the
+    /// streams imports share.
+    public func rebased(onto data: Data) throws -> Document {
+        let next = try Document(data: data)
+        var aside = keptAside
+        if let file {
+            for (number, change) in changed where file.entry(number) == nil { aside[number] = change }
+        }
+        next.keptAside = aside.filter { next.file?.entry($0.key) == nil }
+        next.sharedStreams = sharedStreams.filter { next.exists($0.value) }
+        return next
+    }
+
+    /// The stream shared under `key`, if the document still has it as it was; else one
+    /// of the file's, `length` bytes long, that has that content (a colour profile or a
+    /// font an imported drawing or page brings, that the file has already).
+    func sharedStream(_ key: SHA256.Digest, length: Int) -> ObjectID? {
+        if let id = sharedStreams[key], exists(id), ObjectImporter.contentKey(object(id)) == key { return id }
+        for number in fileStreams[length] ?? [] {
+            let id = ObjectID(number, generation(of: number))
+            guard changed[number] == nil, freed[number] == nil else { continue }
+            if ObjectImporter.contentKey(object(id)) == key {
+                sharedStreams[key] = id
+                return id
+            }
+        }
+        return nil
+    }
+
+    /// The file's streams that aren't drawings (forms), by the length of their bytes:
+    /// found when an import first asks.
+    private lazy var fileStreams: [Int: [Int]] = {
+        guard let file else { return [:] }
+        var streams: [Int: [Int]] = [:]
+        for number in file.objectNumbers {
+            guard let s = file.object(number: number).streamValue, s.dictionary.name("Subtype") != "Form",
+                  s.dictionary.name("Type") != "XRef", s.dictionary.name("Type") != "ObjStm" else { continue }
+            streams[s.encodedData.count, default: []].append(number)
+        }
+        return streams
+    }()
+
+    /// Offers `id`, a stream that refers to nothing, to later imports.
+    func share(_ id: ObjectID, as key: SHA256.Digest) { sharedStreams[key] = id }
 
     private init(file: PDFFile?) {
         self.file = file
@@ -227,6 +282,22 @@ public final class Document: ObjectSource {
             }
         }
         trailerChanges = trailer
+        // What's back may refer to objects a save in between left out.
+        var queue: [PDFObject] = states.values.compactMap { if case .object(_, let v) = $0 { return v } else { return nil } }
+        while let value = queue.popLast() {
+            switch value {
+            case .reference(let id):
+                guard !exists(id), let kept = keptAside[id.number] else { continue }
+                changed[id.number] = kept
+                freed[id.number] = nil
+                nextNumber = max(nextNumber, id.number + 1)
+                queue.append(kept.object)
+            case .array(let items): queue += items
+            case .dictionary(let d): d.forEach { queue.append($0.value) }
+            case .stream(let s): s.dictionary.forEach { queue.append($0.value) }
+            default: break
+            }
+        }
         pageCache = nil
     }
 
@@ -270,14 +341,53 @@ public final class Document: ObjectSource {
         // take the scan's reading, objects the editor never touched included; a file
         // that needed repair is written whole, when the app decides to.
         if file.wasRepaired { throw PalimpsestError.damaged(file.warnings.first ?? "its cross-reference is damaged") }
-        return Data(IncrementalWriter(document: self, file: file).write())
+        return Data(IncrementalWriter(document: self, file: file, leavingOut: leftOut).write())
+    }
+
+    /// Changed objects an update doesn't write: new ones nothing uses
+    /// (`unreferencedNewObjects`), and ones set to what the file already has (a radio
+    /// button set /Off that was off), which would only make the file bigger.
+    var leftOut: Set<Int> {
+        guard let file else { return [] }
+        var left = unreferencedNewObjects
+        for (number, change) in changed where file.entry(number) != nil && change.generation == file.generation(of: number) {
+            if file.object(number: number) == change.object { left.insert(number) }
+        }
+        return left
+    }
+
+    /// Whether an update would write anything.
+    var updateWritesSomething: Bool {
+        !freed.isEmpty || !trailerChanges.isEmpty || !Set(changed.keys).subtracting(leftOut).isEmpty
+    }
+
+    /// Objects added here (numbers the file has no entry for) that nothing else to be
+    /// written refers to, such as a drawing replaced before the save: an update leaves
+    /// them out. (No object in the file can refer to a number it has no entry for.)
+    var unreferencedNewObjects: Set<Int> {
+        guard let file else { return [] }
+        let added = Set(changed.keys.filter { file.entry($0) == nil })
+        guard !added.isEmpty else { return [] }
+        var reached = Set<Int>()
+        var queue: [PDFObject] = changed.filter { !added.contains($0.key) }.map(\.value.object) + Array(trailerChanges.values)
+        while let value = queue.popLast() {
+            switch value {
+            case .reference(let id):
+                if added.contains(id.number), reached.insert(id.number).inserted, let c = changed[id.number] { queue.append(c.object) }
+            case .array(let items): queue += items
+            case .dictionary(let d): d.forEach { queue.append($0.value) }
+            case .stream(let s): s.dictionary.forEach { queue.append($0.value) }
+            default: break
+            }
+        }
+        return added.subtracting(reached)
     }
 
     /// The file's bytes followed by `incrementalUpdate()`, checked by reading them back.
     /// A new document is written whole.
     public func savedData() throws -> Data {
         guard let file else { return try rewrittenData() }
-        guard hasChanges else { return file.data }
+        guard hasChanges, updateWritesSomething else { return file.data }
         var data = file.data
         data.append(try incrementalUpdate())
         try verify(data)
@@ -297,7 +407,8 @@ public final class Document: ObjectSource {
     /// one as free, and the page count must be the document's.
     private func verify(_ data: Data) throws {
         let reread = try check(data, expectingPages: try pageCount)
-        for (number, change) in changed {
+        let leftOut = leftOut
+        for (number, change) in changed where !leftOut.contains(number) {
             let back = reread.object(number: number)
             guard Serializer.bytes(of: back) == Serializer.bytes(of: change.object) else {
                 throw PalimpsestError.verificationFailed("object \(number) reads back differently")

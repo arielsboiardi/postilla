@@ -38,13 +38,13 @@ final class ObjectImporter {
         let value = source.object(id)
         guard !value.isNull else { return nil }
         let key = Self.contentKey(value)
-        if let key, let existing = shared[key] {
+        if let key, let existing = shared[key] ?? target.sharedStream(key, length: value.streamValue?.encodedData.count ?? 0) {
             copies[id.number] = existing
             return existing
         }
         let new = target.add(.null)
         copies[id.number] = new
-        if let key { shared[key] = new }
+        if let key { shared[key] = new; target.share(new, as: key) }
         pending.append((id.number, new))
         return new
     }
@@ -52,7 +52,7 @@ final class ObjectImporter {
     /// Offers the target's objects `ids` to be used instead of identical copies.
     func reuse(_ ids: [ObjectID]) {
         for id in ids {
-            if let key = Self.contentKey(target.object(id)), shared[key] == nil { shared[key] = id }
+            if let key = Self.contentKey(target.object(id)), shared[key] == nil { shared[key] = id; target.share(id, as: key) }
         }
     }
 

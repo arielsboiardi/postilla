@@ -91,7 +91,7 @@ public final class EditableFile {
     /// The file was saved as `data`, this document's changes included (by `FileBridge`,
     /// say): later changes build on it.
     public func didSave(_ data: Data) throws {
-        document = try Document(data: data)
+        document = try document.rebased(onto: data)
         try pairPages()
         foreign = []
         for (_, pageID) in pageIDs.values {

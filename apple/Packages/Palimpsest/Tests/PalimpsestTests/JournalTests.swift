@@ -114,4 +114,84 @@ struct Raster {
         let i = ((height - 1 - y) * width + x) * 4
         return Array(bytes[i..<i + 3])
     }
+
+}
+
+extension JournalTests {
+    /// A drawing replaced before a save isn't written; undoing the replacement after the
+    /// save brings it back.
+    func testADrawingReplacedBeforeASaveIsLeftOutAndBroughtBackByUndo() throws {
+        let original = try Fixtures.data("classic.pdf")
+        let document = try Document(data: original)
+        let (_, id) = try addSquare(to: document)
+        let first = try XCTUnwrap(try document.page(at: 0).annotation(id).dictionary["AP"]?.dictionaryValue?.reference("N"))
+        let redrawn = try document.recordingChange {
+            let page = try document.page(at: 0)
+            var square = try page.annotation(id)
+            square.dictionary["C"] = .numbers([0, 0.5, 0])
+            square.setAppearance(normal: try Appearance.drawShape(square, in: document))
+            try page.setAnnotation(square)
+        }
+        XCTAssertEqual(document.unreferencedNewObjects, [first.number])
+        let saved = try document.savedData()
+        let update = try PDFFile(data: saved)
+        XCTAssertNil(update.entry(first.number), "the first drawing is written")
+        XCTAssertNotNil(update.entry(id.number))
+
+        let after = try document.rebased(onto: saved)
+        after.undo(redrawn)
+        let square = try after.page(at: 0).annotation(id)
+        XCTAssertEqual(square.dictionary["AP"]?.dictionaryValue?.reference("N"), first)
+        XCTAssertNotNil(after.object(first).streamValue, "the first drawing isn't back")
+        let again = try after.savedData()
+        XCTAssertNotNil(try PDFFile(data: again).entry(first.number))
+        Fixtures.write(again, "journal drawing back.pdf")
+    }
+
+    /// Streams that refer to nothing (a colour profile) are imported once, also across a
+    /// save.
+    func testImportsShareColourProfiles() throws {
+        func picture(_ color: CGColor) -> Data {
+            let data = NSMutableData()
+            var box = CGRect(x: 0, y: 0, width: 40, height: 20)
+            let context = CGContext(consumer: CGDataConsumer(data: data)!, mediaBox: &box, nil)!
+            context.beginPDFPage(nil)
+            context.setFillColor(color)
+            context.fill(box)
+            context.endPDFPage()
+            context.closePDF()
+            return data as Data
+        }
+        let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
+        let document = try Fixtures.document("classic.pdf")
+        func streams(_ form: ObjectID, in document: Document) -> Set<Int> {
+            var found = Set<Int>()
+            func visit(_ value: PDFObject) {
+                switch value {
+                case .reference(let id):
+                    if case .stream = document.object(id) { guard found.insert(id.number).inserted else { return } }
+                    visit(document.object(id))
+                case .array(let items): items.forEach(visit)
+                case .dictionary(let d): d.forEach { visit($0.value) }
+                case .stream(let s): s.dictionary.forEach { visit($0.value) }
+                default: break
+                }
+            }
+            visit(.reference(form))
+            found.remove(form.number)
+            return found
+        }
+        let a = try Appearance.importing(of: picture(CGColor(colorSpace: srgb, components: [1, 0, 0, 1])!), into: document)
+        let b = try Appearance.importing(of: picture(CGColor(colorSpace: srgb, components: [0, 0, 1, 1])!), into: document)
+        let profiles = streams(a, in: document)
+        XCTAssertFalse(profiles.isEmpty, "no colour profile to share")
+        XCTAssertEqual(streams(b, in: document), profiles)
+        let page = try document.page(at: 0)
+        var keep = try page.annotations[0]
+        keep.setAppearance(normal: a)
+        try page.setAnnotation(keep)
+        let after = try document.rebased(onto: try document.savedData())
+        let c = try Appearance.importing(of: picture(CGColor(colorSpace: srgb, components: [0, 1, 0, 1])!), into: after)
+        XCTAssertEqual(streams(c, in: after), profiles)
+    }
 }
