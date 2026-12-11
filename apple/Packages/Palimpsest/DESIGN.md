@@ -557,8 +557,13 @@ neither it nor the copy has a drawing for that state (PDFKit's `/ChoiceN` names)
 Palimpsest refuses rather than write a button that shows nothing. Signature fields are
 never taken.
 
-Pages missing from the copy are removed, the order is the copy's, and a rotation that
-differs is set on the page. Nothing changed means nothing written: a save without edits
+Pages missing from the copy are taken out of the page tree, the order is the copy's, and
+a rotation that differs is set on the page. A page taken out isn't freed: it stays in the
+file outside the tree, with its annotations (its widgets leave the form), its inherited
+attributes made its own. Undoing its deletion after a save then brings back the file's
+own page, links and drawings as they were (`Document.isTakenOutPage`; the bridge
+remembers such pages and pairs them again), not a copy PDFKit writes anew. Earlier
+revisions hold its bytes anyway, so keeping it costs nothing. Nothing changed means nothing written: a save without edits
 leaves the file as it was, byte for byte. After a save the bridge matches the document
 again to what was written, so each save adds one update to the one before.
 

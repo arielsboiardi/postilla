@@ -67,6 +67,10 @@ public final class FileBridge {
     /// objects are held, so none is freed and its address taken by a new one.
     private var pages: [ObjectIdentifier: (page: PDFPage, id: ObjectID, annotationCount: Int)] = [:]
     private var annotations: [ObjectIdentifier: Known] = [:]
+    /// Pages a save took out, which the file keeps outside its page tree: one that comes
+    /// back (its deletion undone) is the file's page again, with its annotations (theirs
+    /// stay in `annotations`).
+    private var takenOut: [ObjectIdentifier: (page: PDFPage, id: ObjectID)] = [:]
 
     private struct Known {
         let annotation: PDFAnnotation
@@ -160,7 +164,7 @@ public final class FileBridge {
             let page = document.page(at: index)
             let known = page.flatMap { pages[ObjectIdentifier($0)] }
             return Plan.Page(
-                id: known?.page === page ? known?.id : nil,
+                id: known?.page === page ? known?.id : page.flatMap { takenOut[ObjectIdentifier($0)]?.id },
                 annotations: (page?.annotations ?? []).map { annotation in
                     // The store's: kept as the store has it.
                     if let standIn = annotation as? StoreAnnotation { return (annotation.type, .unchanged(standIn.objectID), true) }
@@ -403,6 +407,7 @@ public final class FileBridge {
     }
 
     private func match(_ pdf: PDFDocument) throws {
+        let before = (pages: pages, annotations: annotations)
         pages = [:]
         annotations = [:]
         let file = try store?.document ?? Palimpsest.Document(data: data)
@@ -453,6 +458,18 @@ public final class FileBridge {
                     }
                 }
             }
+        }
+        // Pages taken out: kept in the file outside the tree, but for those with form
+        // fields, which leave the form.
+        let shown = Set((0..<pdf.pageCount).compactMap { pdf.page(at: $0).map(ObjectIdentifier.init) })
+        for (key, old) in before.pages where !shown.contains(key) {
+            let hasWidgets = (try? Palimpsest.Page(document: file, id: old.id).annotations.contains { $0.subtype == "Widget" }) ?? true
+            if file.isTakenOutPage(old.id), !hasWidgets { takenOut[key] = (old.page, old.id) }
+        }
+        for key in shown { takenOut[key] = nil }
+        takenOut = takenOut.filter { file.isTakenOutPage($0.value.id) }
+        for (key, known) in before.annotations {
+            if let page = known.annotation.page, takenOut[ObjectIdentifier(page)] != nil { annotations[key] = known }
         }
         // Reading may have needed a repair, which no update can be added to.
         if file.file?.wasRepaired == true { throw Unmatched.damaged }

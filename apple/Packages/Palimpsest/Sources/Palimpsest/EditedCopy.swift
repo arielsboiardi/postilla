@@ -67,7 +67,7 @@ extension Document {
                 throw PalimpsestError.refused("page \(index + 1) of the copy has \(ids.count) annotations, the plan \(entry.annotations.count)")
             }
             if let page = entry.page {
-                guard original.contains(page.number), keptPages.insert(page.number).inserted else {
+                guard original.contains(page.number) || isTakenOutPage(page), keptPages.insert(page.number).inserted else {
                     throw PalimpsestError.refused("page \(page) isn't a page of the document, or is listed twice")
                 }
             } else if entry.annotations.contains(where: { $0 != .new && $0 != .omitted }) {
@@ -197,22 +197,38 @@ extension Document {
         }
         if !fieldRoots.isEmpty { _ = try addFields(fieldRoots, from: copy, importer: importer) }
 
-        // Page order, and pages taken out.
+        // Page order, and pages taken out. A page taken out is left as it is, outside the
+        // page tree (its attributes inherited from the tree made its own), with its
+        // annotations: the file's earlier revisions have its bytes anyway, and an editor
+        // that brings it back (undoing the deletion after a save) brings back the file's
+        // own page, its links and drawings as they were. Its widgets leave the form.
         let order = plan.enumerated().map { $0.element.page ?? newPages[$0.offset]! }
         if order != originalPages {
+            let root = try pageTreeRoot
             for pageID in originalPages where !keptPages.contains(pageID.number) {
-                for annotation in (try? Page(document: self, id: pageID).annotationIDs) ?? [] {
+                let page = Page(document: self, id: pageID)
+                for annotation in (try? page.annotationIDs) ?? [] {
                     if object(annotation).dictionaryValue?.name("Subtype") == "Widget" {
                         try detachFromFieldTree(annotation)
                     }
-                    if !keptAnnotations.contains(annotation.number) { free(annotation) }
                 }
-                if case .reference(let annots)? = object(pageID).dictionaryValue?["Annots"] { free(annots) }
-                free(pageID)
+                if var d = object(pageID).dictionaryValue, d.reference("Parent")?.number != root.number {
+                    for key in inheritableKeys where d[key] == nil {
+                        if let value = try page.inherited(key) { d[key] = value }
+                    }
+                    if d != object(pageID).dictionaryValue { set(pageID, to: .dictionary(d)) }
+                }
             }
             try rebuildPageTree(order)
         }
         for id in removedAnnotations where !keptAnnotations.contains(id.number) { free(id) }
+    }
+
+    /// Whether `id` is a page taken out of the page tree by an earlier save (see
+    /// `adoptEdits`): a page dictionary the tree doesn't list.
+    public func isTakenOutPage(_ id: ObjectID) -> Bool {
+        guard exists(id), object(id).dictionaryValue?.name("Type") == "Page" else { return false }
+        return (try? pageIDs.contains(id)) == false
     }
 
     /// Keys of an annotation that an editor writing through PDFKit drops without meaning

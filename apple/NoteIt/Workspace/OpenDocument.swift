@@ -120,6 +120,10 @@ final class OpenDocument: ObservableObject, Identifiable {
         stamp = FileStamp(url)
         editor.onChange = { [weak self] in self?.didEdit() }
         watcher = FileWatcher(url: url) { [weak self] in self?.fileChanged() }
+        editor.writePages = { [weak self] indices in
+            guard let self, let bridge = self.bridge else { throw CocoaError(.fileWriteUnknown) }
+            return try bridge.pdfData(ofPages: indices, of: self.editor.document)
+        }
         do {
             bridge = try storeBridge ?? FileBridge(data: data, document: pdf, options: .noteIt)
         } catch {
@@ -348,7 +352,7 @@ final class OpenDocument: ObservableObject, Identifiable {
         }
         if let why = saved.whyWhole, editor.store != nil {
             saveError = "The changes can't be added to the end of the file (\(why)). Save a Copy keeps them in "
-                + "another file; turning off “Edit areas without PDFKit” and opening the file again lets it be saved whole."
+                + "another file; turning off “Edit annotations without PDFKit” and opening the file again lets it be saved whole."
             return
         }
         let data = saved.data

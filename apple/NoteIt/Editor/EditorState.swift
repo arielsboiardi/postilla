@@ -244,6 +244,9 @@ final class EditorState: ObservableObject {
             store?.pageChanged = { [weak self] page in self?.pdfView?.annotationsChanged(on: page) }
         }
     }
+    /// Some pages as a new file, written by Palimpsest from what a save would write
+    /// (`FileBridge.pdfData(ofPages:of:)`). Set by the document when it has a bridge.
+    var writePages: (([Int]) throws -> Data)?
     var undoManager: UndoManager?
     /// Called after every change to the document (including undo and redo), e.g. to autosave.
     var onChange: (() -> Void)?
@@ -1364,6 +1367,16 @@ final class EditorState: ObservableObject {
 
     /// These pages (with their annotations) as a PDF of their own: for copying them.
     func pdfData(ofPages indices: [Int]) -> Data? {
+        if let writePages {
+            do {
+                return try writePages(indices)
+            } catch {
+                FileBridge.log.error("Pages couldn't be written by Palimpsest: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        // PDFKit, when the file couldn't be matched; never with a store, whose stand-ins
+        // PDFKit writes without their drawings.
+        if store != nil { return nil }
         let copy = PDFDocument()
         LinkTargets.keepDestinations(in: document)
         for index in Array(Set(indices)).sorted() {

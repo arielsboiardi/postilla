@@ -214,7 +214,9 @@ final class EditedCopyTests: XCTestCase {
         XCTAssertEqual(Array(pages.suffix(2)), [originalPages[0], originalPages[2]])
         XCTAssertFalse(originalPages.contains(pages[0]))
         XCTAssertEqual(try back.page(at: 1).rotation, 90)
-        XCTAssertFalse(back.exists(originalPages[1]))
+        // The page taken out stays in the file, outside the tree, should it come back.
+        XCTAssertFalse(pages.contains(originalPages[1]))
+        XCTAssertTrue(back.isTakenOutPage(originalPages[1]))
         // The new page brings its highlight. (A page with a popup isn't used: PDFKit's
         // page.copy() links the copied note and popup to stray objects, not each other.)
         XCTAssertEqual(try back.page(at: 0).annotations.map(\.subtype), ["Highlight"])
