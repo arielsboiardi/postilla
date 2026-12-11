@@ -8,6 +8,7 @@ struct SettingsView: View {
     @AppStorage(ReadingSettings.autosaveKey) private var autosave = false
     @AppStorage(ReadingSettings.autoReloadKey) private var autoReload = false
     @AppStorage(ReadingSettings.savesUpdatesKey) private var savesUpdates = true
+    @AppStorage(ReadingSettings.palimpsestAreasKey) private var palimpsestAreas = false
 
     var body: some View {
         Form {
@@ -33,6 +34,14 @@ struct SettingsView: View {
                     Text(savesUpdates
                          ? "Saving keeps the file as it was and adds your changes after it, so what you didn't change is never written again. Encrypted PDFs are saved whole."
                          : "Saving writes the whole file anew.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle("Edit areas without PDFKit (trial)", isOn: $palimpsestAreas)
+                        .disabled(!savesUpdates)
+                    Text("Areas are changed, drawn and saved by NoteIt's own PDF code, and PDFKit only shows them. "
+                         + "For files opened after you turn it on.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }

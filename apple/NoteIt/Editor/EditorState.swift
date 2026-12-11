@@ -238,6 +238,12 @@ final class EditorState: ObservableObject {
     /// SwiftUI rebuilding the window: every navigation, search and zoom goes to the
     /// view that's actually on screen, and scroll position and zoom are kept.
     private(set) var pdfView: AnnotatingPDFView?
+    /// The file kept by Palimpsest, when its areas are (see `StoreEdits`); nil otherwise.
+    var store: EditableFile? {
+        didSet {
+            store?.pageChanged = { [weak self] page in self?.pdfView?.annotationsChanged(on: page) }
+        }
+    }
     var undoManager: UndoManager?
     /// Called after every change to the document (including undo and redo), e.g. to autosave.
     var onChange: (() -> Void)?
@@ -937,6 +943,10 @@ final class EditorState: ObservableObject {
         let style = style(for: .area)
         let area = AnnotationFactory.area(rect, color: style.platformColor, width: style.width)
         style.apply(to: area)
+        if storeOwns(area, on: page) {
+            selectedAnnotation = addToStore([(page, area)], actionName: "Mark Area").first
+            return
+        }
         add([(page, area)], actionName: "Mark Area")
         selectedAnnotation = area
     }
@@ -1055,6 +1065,9 @@ final class EditorState: ObservableObject {
     // MARK: - Undoable annotation changes
 
     func add(_ items: [(PDFPage, PDFAnnotation)], actionName: String) {
+        let owned = items.filter { storeOwns($0.1, on: $0.0) }
+        if !owned.isEmpty { addToStore(owned, actionName: actionName) }
+        let items = items.filter { !storeOwns($0.1, on: $0.0) }
         guard !items.isEmpty else { return }
         for (page, annotation) in items { page.addAnnotation(annotation) }
         undoManager?.registerUndo(withTarget: self) { target in
@@ -1065,6 +1078,8 @@ final class EditorState: ObservableObject {
     }
 
     func remove(_ items: [(PDFPage, PDFAnnotation)], actionName: String) {
+        removeFromStore(items.compactMap { $0.1 as? StoreAnnotation }, actionName: actionName)
+        let items = items.filter { !($0.1 is StoreAnnotation) }
         guard !items.isEmpty else { return }
         for (page, annotation) in items { page.removeAnnotation(annotation) }
         if let selected = selectedAnnotation, items.contains(where: { $0.1 === selected }) {
@@ -1118,6 +1133,10 @@ final class EditorState: ObservableObject {
 
     /// A one-shot, undoable property change.
     func edit(_ annotation: PDFAnnotation, actionName: String, change: (PDFAnnotation) -> Void) {
+        if let standIn = annotation as? StoreAnnotation {
+            change(standIn)
+            return commitStore(standIn, actionName: actionName)
+        }
         let before = AnnotationSnapshot(annotation)
         change(annotation)
         // Another app's caret takes the size, place and colour it's shown with, so the
@@ -1150,6 +1169,7 @@ final class EditorState: ObservableObject {
     func endLiveEdit(actionName: String) {
         guard let (annotation, before) = liveEdit else { return }
         liveEdit = nil
+        if let standIn = annotation as? StoreAnnotation { return commitStore(standIn, actionName: actionName) }
         // Back where it started: the state it had, which a save needn't write.
         guard before != AnnotationSnapshot(annotation) else { return before.stamp.value.apply(to: annotation) }
         annotation.modificationDate = Date()
@@ -1176,6 +1196,11 @@ final class EditorState: ObservableObject {
         for page in pages where seen.insert(ObjectIdentifier(page)).inserted {
             pdfView?.annotationsChanged(on: page)
         }
+        didChangeAnnotations()
+    }
+
+    /// After a change to annotations (the pages redrawn).
+    func didChangeAnnotations() {
         revision += 1
         onChange?()
         refreshOverlays()

@@ -116,6 +116,7 @@ enum ReadingSettings {
     static let autosaveKey = "saveAutomatically"
     static let autoReloadKey = "reloadAutomatically"
     static let savesUpdatesKey = "saveChangesAsUpdates"
+    static let palimpsestAreasKey = "palimpsestHoldsAreas"
 
     static let magnifications: [Double] = [1.5, 2, 3, 4]
 
@@ -146,5 +147,12 @@ enum ReadingSettings {
     /// (the default); off, the whole file is written anew through PDFKit, as before.
     static var savesUpdates: Bool {
         UserDefaults.standard.object(forKey: savesUpdatesKey) as? Bool ?? true
+    }
+
+    /// Trial: areas (squares and circles) are kept and drawn by Palimpsest, and PDFKit
+    /// only shows them (see `EditableFile`). Off (the default). Takes effect for files
+    /// opened afterwards, and only while saves add changes to the end of the file.
+    static var palimpsestAreas: Bool {
+        savesUpdates && UserDefaults.standard.bool(forKey: palimpsestAreasKey)
     }
 }

@@ -95,20 +95,33 @@ final class OpenDocument: ObservableObject, Identifiable {
         // Read into memory rather than letting PDFKit map the file, so we can
         // safely write the file back while the document is open.
         let data = try Data(contentsOf: url)
-        guard let pdf = PDFDocument(data: data) else { throw CocoaError(.fileReadCorruptFile) }
+        // Trial: areas kept by Palimpsest, when the file can be, with a bridge for the rest.
+        var store: EditableFile?
+        var storeBridge: FileBridge?
+        if ReadingSettings.palimpsestAreas {
+            do {
+                let file = try EditableFile.noteIt(data: data)
+                storeBridge = try FileBridge(data: data, document: file.pdf, options: .noteIt, store: file)
+                store = file
+            } catch {
+                FileBridge.log.notice("Areas are PDFKit's in this file: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        guard let pdf = store?.pdf ?? PDFDocument(data: data) else { throw CocoaError(.fileReadCorruptFile) }
         self.url = url
         untitledName = ""
         self.scopedAccess = scopedAccess
         isSignedFile = SignedPDF.isSigned(data)
         protectsSignatures = isSignedFile
         editor = EditorState(document: pdf)
+        editor.store = store
         editor.readingURL = url
         editor.undoManager = undoManager
         stamp = FileStamp(url)
         editor.onChange = { [weak self] in self?.didEdit() }
         watcher = FileWatcher(url: url) { [weak self] in self?.fileChanged() }
         do {
-            bridge = try FileBridge(data: data, document: pdf, options: .noteIt)
+            bridge = try storeBridge ?? FileBridge(data: data, document: pdf, options: .noteIt)
         } catch {
             bridgeProblem = error.localizedDescription
             FileBridge.log.notice("\(url.lastPathComponent, privacy: .private) will be saved whole: \(error.localizedDescription, privacy: .public)")
@@ -333,6 +346,11 @@ final class OpenDocument: ObservableObject, Identifiable {
                 + "would remove its signatures. Save a Copy keeps your changes in another file."
             return
         }
+        if let why = saved.whyWhole, editor.store != nil {
+            saveError = "The changes can't be added to the end of the file (\(why)). Save a Copy keeps them in "
+                + "another file; turning off “Edit areas without PDFKit” and opening the file again lets it be saved whole."
+            return
+        }
         let data = saved.data
         do {
             try Self.write(data, to: url)
@@ -409,6 +427,10 @@ final class OpenDocument: ObservableObject, Identifiable {
         if let url, newURL.standardizedFileURL == url.standardizedFileURL { return writeChanges(force: true) }
         guard let saved = fileData() else {
             saveError = "The document couldn't be converted to PDF data."
+            return
+        }
+        if let why = saved.whyWhole, editor.store != nil {
+            saveError = "The changes can't be added to the end of the file (\(why)). Save a Copy keeps them in another file."
             return
         }
         do {
