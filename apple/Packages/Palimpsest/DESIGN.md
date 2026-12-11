@@ -746,6 +746,12 @@ Checks for every write test:
    except where an annotation was added. This reuses `PDFComparison.swift` from
    NoteItTests.
 6. **Signatures**: in `signed.pdf`, the bytes /ByteRange covers are the same in the output.
+7. **The rules every save must keep** (`SaveAudit`, which debug builds of NoteIt also run
+   on every save, logging what it finds as faults): nothing written that nothing uses,
+   nothing written again as it was, no stream written twice or that the file already
+   has; annotations as the standard has them (/DA a string, no link with both /A and
+   /Dest, appearances that draw something, /P the page listing them); a page tree whose
+   /Count and /Parent agree with /Kids.
 
 Other tests:
 

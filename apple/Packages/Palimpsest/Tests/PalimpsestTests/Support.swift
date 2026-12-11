@@ -84,7 +84,8 @@ extension XCTestCase {
     /// The checks every written file must pass (DESIGN.md, test plan):
     /// 1. the original bytes are untouched; 2. Palimpsest reads it back without repair;
     /// 3. mutool reads it without complaint; 4. PDFKit and Core Graphics open it, with
-    /// `pages` pages; 5. page content renders as before (when `samePages`).
+    /// `pages` pages; 5. page content renders as before (when `samePages`); 6. it keeps the
+    /// rules every save must keep (`SaveAudit`).
     func checkSaved(_ saved: Data, original: Data, name: String, pages: Int? = nil, samePages: Bool = true,
                     incremental: Bool = true, file: StaticString = #filePath, line: UInt = #line) throws {
         let url = Fixtures.write(saved, name)
@@ -93,6 +94,7 @@ extension XCTestCase {
         }
         let reread = try PDFFile(data: saved)
         XCTAssertFalse(reread.wasRepaired, "needed repair: \(reread.warnings)", file: file, line: line)
+        assertSound(saved, after: incremental ? original : nil, name, file: file, line: line)
         let count = try Document(file: reread).pageCount
         if let pages { XCTAssertEqual(count, pages, file: file, line: line) }
         if let complaints = Mutool.complaints(about: url) {
@@ -109,4 +111,12 @@ extension XCTestCase {
             XCTAssertEqual(renderPages(saved), renderPages(original), "page content changed", file: file, line: line)
         }
     }
+}
+
+/// A save that keeps the rules every save must keep (`SaveAudit`): `saved` as an update of
+/// `previous`, or as a new file.
+func assertSound(_ saved: Data, after previous: Data?, _ name: String = "the save",
+                 file: StaticString = #filePath, line: UInt = #line) {
+    let problems = SaveAudit.problems(saved: saved, previous: previous)
+    XCTAssertTrue(problems.isEmpty, "\(name): " + problems.map(\.description).joined(separator: "; "), file: file, line: line)
 }
