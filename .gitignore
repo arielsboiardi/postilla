@@ -2,6 +2,8 @@ build/
 DerivedData/
 xcuserdata/
 *.xcuserstate
+# The workspace Xcode makes inside a project when it opens one
+**/*.xcodeproj/project.xcworkspace/
 .DS_Store
 
 # Personal signing settings (see apple/Config/Signing.xcconfig)
