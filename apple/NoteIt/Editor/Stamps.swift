@@ -476,14 +476,18 @@ enum StampDrawing {
 /// drawn from that saved appearance.)
 final class StampAnnotation: PDFAnnotation {
     let content: StampContent
+    /// The turn of its page (quarter turns) when it was placed: it reads upright as it
+    /// was placed, and turns with its page afterwards.
+    let quarterTurns: Int
 
     /// Whether it can be recoloured: images keep their own colours.
     var isRecolourable: Bool { content.ownColor != nil }
 
     /// `ink`: its colour, if not its own. Its colour (/C) is the ink it's drawn in, so
     /// recolouring it is an ordinary, undoable colour change.
-    init(content: StampContent, bounds: CGRect, ink: PlatformColor? = nil) {
+    init(content: StampContent, bounds: CGRect, ink: PlatformColor? = nil, quarterTurns: Int = 0) {
         self.content = content
+        self.quarterTurns = quarterTurns
         super.init(bounds: bounds, forType: .stamp, withProperties: nil)
         if let own = content.ownColor { color = ink ?? own }
         if case .standard(let stamp) = content { stampName = stamp.rawValue }
@@ -494,7 +498,11 @@ final class StampAnnotation: PDFAnnotation {
 
     override func draw(with box: PDFDisplayBox, in context: CGContext) {
         guard shouldDisplay else { return }
-        StampDrawing.draw(content, in: bounds, context: context, ink: isRecolourable ? color : nil)
+        context.saveGState()
+        AnnotationSpace.showPage(of: self, box: box, in: context)
+        let rect = AnnotationSpace.turn(context, about: bounds, quarterTurns: quarterTurns)
+        StampDrawing.draw(content, in: rect, context: context, ink: isRecolourable ? color : nil)
+        context.restoreGState()
     }
 }
 
@@ -696,18 +704,23 @@ extension EditorState {
     }
 
     /// Places a stamp or signature: in `rect` (page space; it keeps its proportions,
-    /// centred there), or at its own size centred on `point`. Selected afterwards.
+    /// centred there), or at its own size centred on `point`; upright on screen. Selected
+    /// afterwards.
     @discardableResult
     func placeStamp(_ content: StampContent, at point: CGPoint, in rect: CGRect? = nil, on page: PDFPage) -> PDFAnnotation {
         let ratio = content.aspectRatio
+        let turns = page.quarterTurns
         var size: CGSize
         if let rect, rect.width > 0, rect.height > 0 {
-            size = rect.width / rect.height > ratio
-                ? CGSize(width: rect.height * ratio, height: rect.height)
-                : CGSize(width: rect.width, height: rect.width / ratio)
+            let shown = TextBoxLayout.upright(rect.size, turns: turns)
+            size = shown.width / shown.height > ratio
+                ? CGSize(width: shown.height * ratio, height: shown.height)
+                : CGSize(width: shown.width, height: shown.width / ratio)
         } else {
             size = content.defaultSize
         }
+        // In the page's space.
+        size = TextBoxLayout.upright(size, turns: turns)
         let pageBox = page.bounds(for: .cropBox)
         // No bigger than the page.
         let fit = min(1, pageBox.width / size.width, pageBox.height / size.height)
@@ -716,7 +729,7 @@ extension EditorState {
         var frame = CGRect(x: centre.x - size.width / 2, y: centre.y - size.height / 2, width: size.width, height: size.height)
         frame.origin.x = min(max(frame.minX, pageBox.minX), pageBox.maxX - frame.width)
         frame.origin.y = min(max(frame.minY, pageBox.minY), pageBox.maxY - frame.height)
-        let stamp = StampAnnotation(content: content, bounds: frame, ink: stampInks[content.inkKey])
+        let stamp = StampAnnotation(content: content, bounds: frame, ink: stampInks[content.inkKey], quarterTurns: turns)
         stamp.modificationDate = Date()
         switch content {
         case .signature: add([(page, stamp)], actionName: "Add Signature")

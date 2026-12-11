@@ -162,14 +162,7 @@ final class SaveWorkflowTests: XCTestCase {
             }
             let share = Double(differing) / Double(a.bytes.count / 4)
             if share >= 0.001 {
-                // Known: on a turned page, PDFKit draws a text box made before the turn
-                // upright (and wrapped) on screen; its saved drawing turns with the page.
-                let page = screen.page(at: index)!
-                let options = XCTExpectedFailure.Options()
-                options.isEnabled = page.rotation % 360 != 0 && page.annotations.contains { $0.isTextBox }
-                XCTExpectFailure("A text box on a turned page shows otherwise on screen than saved", options: options) {
-                    XCTFail("\(label): PDFKit shows page \(index + 1) otherwise than the screen (\(share))", file: file, line: line)
-                }
+                XCTFail("\(label): PDFKit shows page \(index + 1) otherwise than the screen (\(share))", file: file, line: line)
                 write(a, "\(label) page \(index + 1) screen")
                 write(b, "\(label) page \(index + 1) saved")
             }

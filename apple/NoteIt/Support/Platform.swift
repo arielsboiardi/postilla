@@ -168,6 +168,7 @@ extension PDFAnnotation {
         guard isArea || isTextMarkup || isTextBox || isCaret || subtypeName == "Ink" || subtypeName == "Line"
         else { return }
         removeValue(forAnnotationKey: .appearanceDictionary)
+        if isTextBox { TextBoxDrawing.take(self) }
     }
 
     // MARK: Opacity, fill and outline

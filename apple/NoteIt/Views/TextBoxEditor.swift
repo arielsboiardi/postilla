@@ -197,6 +197,22 @@ extension AnnotatingPDFView {
               let annotation = editor?.textEditingAnnotation, let page = annotation.page,
               let documentView, annotation.bounds.width > 0 else { return }
         let rect = documentView.convert(convert(annotation.bounds, from: page), from: self)
-        editorView.show(annotation, in: rect, scale: rect.width / annotation.bounds.width)
+        // A box whose page turned since it was made is shown turned the same (clockwise):
+        // the editor is laid out as its text runs, then turned over it.
+        let turns = ((page.quarterTurns - annotation.textBoxTurns) % 4 + 4) % 4
+        let across = turns % 2 == 0 ? rect.width : rect.height
+        let scale = across / max(annotation.uprightSize.width, 1)
+        let size = CGSize(width: annotation.uprightSize.width * scale, height: annotation.uprightSize.height * scale)
+        let frame = CGRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2, width: size.width, height: size.height)
+        #if os(macOS)
+        editorView.frameCenterRotation = 0
+        editorView.show(annotation, in: frame, scale: scale)
+        // Counterclockwise in its superview's space: clockwise on screen when that's flipped.
+        editorView.frameCenterRotation = CGFloat(turns) * 90 * (documentView.isFlipped ? 1 : -1)
+        #else
+        editorView.transform = .identity
+        editorView.show(annotation, in: frame, scale: scale)
+        editorView.transform = CGAffineTransform(rotationAngle: CGFloat(turns) * .pi / 2)
+        #endif
     }
 }

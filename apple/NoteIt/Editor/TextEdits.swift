@@ -65,6 +65,10 @@ extension PDFAnnotation {
 enum MarkupDrawing {
     /// Draws the annotations PDFKit can't: squiggly underlines and carets. Returns false
     /// for the others.
+    static func draws(_ annotation: PDFAnnotation) -> Bool {
+        ["Squiggly", "Caret"].contains(annotation.subtypeName)
+    }
+
     static func draw(_ annotation: PDFAnnotation, in context: CGContext) -> Bool {
         switch annotation.subtypeName {
         case "Squiggly":

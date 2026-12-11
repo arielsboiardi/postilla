@@ -963,12 +963,12 @@ final class EditorState: ObservableObject {
     /// The text box being typed in, as it was before (nil: new).
     private var textEditBefore: AnnotationSnapshot?
 
-    /// Adds an empty text box in the Text tool's style, its top-left corner at `topLeft`
-    /// (page coordinates), `width` wide or growing with its text, and starts typing in it.
-    /// It becomes an undoable addition once it has text.
+    /// Adds an empty text box in the Text tool's style, its top-left corner on screen at
+    /// `topLeft` (page coordinates), `width` wide there or growing with its text, and
+    /// starts typing in it. It becomes an undoable addition once it has text.
     func addTextBox(topLeft: CGPoint, width: CGFloat?, text: String? = nil, on page: PDFPage) {
         let style = style(for: .text)
-        let box = AnnotationFactory.textBox(topLeft: topLeft, width: width, font: style.textFont,
+        let box = AnnotationFactory.textBox(topLeft: topLeft, width: width, turns: page.quarterTurns, font: style.textFont,
                                             color: style.color, alignment: style.alignment,
                                             background: style.background)
         // Kept on the page.
@@ -1002,6 +1002,8 @@ final class EditorState: ObservableObject {
         guard let annotation = textEditingAnnotation else { return }
         annotation.contents = text
         annotation.fitText()
+        // Its drawing is the new text's (and NoteIt's, see TextBoxDrawing).
+        annotation.refreshAppearance()
         annotation.markEdited()
         if let page = annotation.page { pdfView?.annotationsChanged(on: page) }
         refreshOverlays()
@@ -1218,6 +1220,7 @@ final class EditorState: ObservableObject {
     func rotatePages(_ indices: [Int], by degrees: Int) {
         let pages = indices.compactMap { document.page(at: $0) }
         guard !pages.isEmpty else { return }
+        // Annotations turn with their page (but notes, whose icons stay upright).
         for page in pages { page.rotation = ((page.rotation + degrees) % 360 + 360) % 360 }
         undoManager?.registerUndo(withTarget: self) { target in
             target.rotatePages(indices, by: -degrees)

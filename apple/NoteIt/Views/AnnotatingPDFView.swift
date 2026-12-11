@@ -859,14 +859,17 @@ final class AnnotatingPDFView: PDFView {
             return true
         }
         guard let viewPoint else { return true }
-        if moved, let rect = textRect(to: viewPoint), rect.width >= 12 {
-            // Dragged out: as wide as the drag, the text wrapping to it.
-            editor.addTextBox(topLeft: CGPoint(x: rect.minX, y: rect.maxY), width: rect.width, text: placedText, on: press.page)
+        let turns = press.page.quarterTurns
+        if moved, let rect = textRect(to: viewPoint), TextBoxLayout.upright(rect.size, turns: turns).width >= 12 {
+            // Dragged out: as wide as the drag on screen, the text wrapping to it.
+            editor.addTextBox(topLeft: TextBoxLayout.screenTopLeft(of: rect, turns: turns),
+                              width: TextBoxLayout.upright(rect.size, turns: turns).width, text: placedText, on: press.page)
         } else {
             // A click: the first line's middle where it was clicked.
             let font = editor.style(for: .text).textFont.platformFont
-            let topLeft = CGPoint(x: press.point.x - TextBoxLayout.sideInset,
-                                  y: press.point.y + TextBoxLayout.topInset + TextBoxLayout.lineHeight(font) / 2)
+            let offset = TextBoxLayout.pageVector(right: -TextBoxLayout.sideInset,
+                                                  up: TextBoxLayout.topInset + TextBoxLayout.lineHeight(font) / 2, turns: turns)
+            let topLeft = CGPoint(x: press.point.x + offset.dx, y: press.point.y + offset.dy)
             editor.addTextBox(topLeft: topLeft, width: nil, text: placedText, on: press.page)
         }
         return true

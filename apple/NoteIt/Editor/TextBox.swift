@@ -219,6 +219,47 @@ enum TextBoxLayout {
     /// doesn't wrap it.
     static let slack: CGFloat = 2
 
+    // A text box's text runs as it read on screen when the box was made: across a page
+    // turned `turns` quarter turns (/Rotate, 7.7.3.3, clockwise), its box in the page's
+    // space is the one on screen turned back. It turns with its page afterwards.
+
+    /// A box's size on screen, from its size in the page's space (or back).
+    static func upright(_ size: CGSize, turns: Int) -> CGSize {
+        turns % 2 == 0 ? size : CGSize(width: size.height, height: size.width)
+    }
+
+    /// The corner of `rect` (page space) at the top left on screen.
+    static func screenTopLeft(of rect: CGRect, turns: Int) -> CGPoint {
+        switch turns {
+        case 1: CGPoint(x: rect.minX, y: rect.minY)
+        case 2: CGPoint(x: rect.maxX, y: rect.minY)
+        case 3: CGPoint(x: rect.maxX, y: rect.maxY)
+        default: CGPoint(x: rect.minX, y: rect.maxY)
+        }
+    }
+
+    /// The box (page space) `size` big upright on screen, its top-left corner there at
+    /// `topLeft`.
+    static func bounds(upright size: CGSize, topLeft p: CGPoint, turns: Int) -> CGRect {
+        let (w, h) = (size.width, size.height)
+        switch turns {
+        case 1: return CGRect(x: p.x, y: p.y, width: h, height: w)
+        case 2: return CGRect(x: p.x - w, y: p.y, width: w, height: h)
+        case 3: return CGRect(x: p.x - h, y: p.y - w, width: h, height: w)
+        default: return CGRect(x: p.x, y: p.y - h, width: w, height: h)
+        }
+    }
+
+    /// A move `right` and `up` on screen, in the page's space.
+    static func pageVector(right: CGFloat, up: CGFloat, turns: Int) -> CGVector {
+        switch turns {
+        case 1: CGVector(dx: -up, dy: right)
+        case 2: CGVector(dx: -right, dy: -up)
+        case 3: CGVector(dx: up, dy: -right)
+        default: CGVector(dx: right, dy: up)
+        }
+    }
+
     static func lineHeight(_ font: PlatformFont) -> CGFloat { ceil(font.ascender) + ceil(-font.descender) }
     static func baseline(_ font: PlatformFont) -> CGFloat { ceil(font.ascender) }
 
@@ -345,12 +386,30 @@ extension PDFAnnotation {
         color = background?.withAlphaComponent(1) ?? PlatformColor(white: 1, alpha: 0)
     }
 
-    /// Fits the box to its text, keeping its top-left corner: as tall as its lines and,
-    /// if it grows with its text, as wide as its longest line.
+    /// Fits the box to its text, keeping the top-left corner its text starts at: as tall
+    /// as its lines and, if it grows with its text, as wide as its longest line.
     func fitText() {
-        let size = TextBoxLayout.size(of: contents ?? "", font: textBoxFont.platformFont,
-                                      alignment: alignment, width: growsWithText ? nil : bounds.width)
-        bounds = CGRect(x: bounds.minX, y: bounds.maxY - size.height, width: size.width, height: size.height)
+        let turns = textBoxTurns
+        let size = TextBoxLayout.size(of: contents ?? "", font: textBoxFont.platformFont, alignment: alignment,
+                                      width: growsWithText ? nil : TextBoxLayout.upright(bounds.size, turns: turns).width)
+        bounds = TextBoxLayout.bounds(upright: size, topLeft: TextBoxLayout.screenTopLeft(of: bounds, turns: turns), turns: turns)
+    }
+
+    /// The box's width and height as its text runs: across and down its lines.
+    var uprightSize: CGSize { TextBoxLayout.upright(bounds.size, turns: textBoxTurns) }
+
+    /// The quarter turns its text is turned by in the page's space: its page's turn when
+    /// it was made, so that it read upright then; it turns with its page afterwards. Kept
+    /// as /Rotate, in degrees, as Acrobat keeps a text box's.
+    var textBoxTurns: Int {
+        get { (((value(forAnnotationKey: .textBoxRotation) as? NSNumber)?.intValue ?? 0) / 90 % 4 + 4) % 4 }
+        set {
+            if newValue % 4 == 0 {
+                removeValue(forAnnotationKey: .textBoxRotation)
+            } else {
+                setValue(NSNumber(value: (newValue % 4 + 4) % 4 * 90), forAnnotationKey: .textBoxRotation)
+            }
+        }
     }
 
     /// No border: text boxes have none (PDFKit could only draw it black).
@@ -362,14 +421,17 @@ extension PDFAnnotation {
 }
 
 extension AnnotationFactory {
-    /// An empty text box whose top-left corner is at `topLeft` (page coordinates): as
-    /// wide as `width` (its text wraps), or growing with its text.
-    static func textBox(topLeft: CGPoint, width: CGFloat?, font: TextBoxFont, color: PlatformColor,
+    /// An empty text box whose top-left corner on screen is at `topLeft` (page
+    /// coordinates): as wide as `width` there (its text wraps), or growing with its text,
+    /// upright on a page turned `turns` quarter turns.
+    static func textBox(topLeft: CGPoint, width: CGFloat?, turns: Int = 0, font: TextBoxFont, color: PlatformColor,
                         alignment: TextBoxAlignment, background: PlatformColor?) -> PDFAnnotation {
         let platformFont = font.platformFont
         let size = TextBoxLayout.size(of: "", font: platformFont, alignment: alignment.nsAlignment, width: width)
-        let bounds = CGRect(x: topLeft.x, y: topLeft.y - size.height, width: size.width, height: size.height)
+        let bounds = TextBoxLayout.bounds(upright: size, topLeft: topLeft, turns: turns)
         let annotation = PDFAnnotation(bounds: bounds, forType: .freeText, withProperties: nil)
+        annotation.textBoxTurns = turns
+        TextBoxDrawing.take(annotation)
         annotation.font = platformFont
         annotation.fontColor = color.withAlphaComponent(1)
         annotation.alignment = alignment.nsAlignment
@@ -379,5 +441,81 @@ extension AnnotationFactory {
         annotation.growsWithText = width == nil
         annotation.modificationDate = Date()
         return annotation
+    }
+}
+
+extension PDFPage {
+    /// Its turn (/Rotate) in quarter turns clockwise, 0 to 3.
+    var quarterTurns: Int { ((rotation / 90) % 4 + 4) % 4 }
+}
+
+extension PDFAnnotationKey {
+    /// A text box's turn, in degrees (`textBoxTurns`).
+    static let textBoxRotation = PDFAnnotationKey(rawValue: "/Rotate")
+}
+
+/// Draws a text box PDFKit would draw itself (one made here, or whose saved drawing was
+/// dropped when it changed): PDFKit draws those upright on screen whatever their page's
+/// turn, and saves that drawing; NoteIt's are turned as they were made (`textBoxTurns`)
+/// and turn with their page. Laid out as `TextBoxLayout` measures them, in their colours.
+/// One read from a file, unchanged, is drawn by PDFKit from its saved drawing (which
+/// PDFKit doesn't report: its /AP reads nil).
+enum TextBoxDrawing {
+    private static let lock = NSLock()
+    private static let drawn = NSHashTable<PDFAnnotation>.weakObjects()
+
+    /// Whether NoteIt draws `annotation`.
+    static func draws(_ annotation: PDFAnnotation) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return drawn.contains(annotation)
+    }
+
+    /// NoteIt draws `annotation` from now on.
+    static func take(_ annotation: PDFAnnotation) {
+        lock.lock()
+        drawn.add(annotation)
+        lock.unlock()
+    }
+
+    /// Draws `annotation` in `context`, in its page's space.
+    static func draw(_ annotation: PDFAnnotation, in context: CGContext) {
+        context.saveGState()
+        defer { context.restoreGState() }
+        let rect = AnnotationSpace.turn(context, about: annotation.bounds, quarterTurns: annotation.textBoxTurns)
+        if let background = annotation.textBoxBackground {
+            context.setFillColor(background.cgColor)
+            context.fill(rect)
+        }
+        let text = annotation.contents ?? ""
+        guard !text.isEmpty else { return }
+        let font = annotation.textBoxFont.platformFont
+        let storage = NSTextStorage(string: text, attributes: TextBoxLayout.attributes(
+            font: font, alignment: annotation.growsWithText ? .left : annotation.alignment, scale: 1, color: annotation.textColor))
+        let layout = NSLayoutManager()
+        let metrics = TextBoxLineMetrics(font: font, scale: 1)
+        layout.delegate = metrics
+        let width = annotation.growsWithText ? CGFloat.greatestFiniteMagnitude : max(rect.width - 2 * TextBoxLayout.sideInset, 1)
+        let container = NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        layout.addTextContainer(container)
+        storage.addLayoutManager(layout)
+        let glyphs = layout.glyphRange(for: container)
+        // Text runs down from the top: flipped, the box's top left at the origin.
+        context.clip(to: rect)
+        context.translateBy(x: rect.minX, y: rect.maxY)
+        context.scaleBy(x: 1, y: -1)
+        let origin = CGPoint(x: TextBoxLayout.sideInset, y: TextBoxLayout.topInset)
+        #if os(macOS)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+        layout.drawBackground(forGlyphRange: glyphs, at: origin)
+        layout.drawGlyphs(forGlyphRange: glyphs, at: origin)
+        NSGraphicsContext.restoreGraphicsState()
+        #else
+        UIGraphicsPushContext(context)
+        layout.drawGlyphs(forGlyphRange: glyphs, at: origin)
+        UIGraphicsPopContext()
+        #endif
     }
 }

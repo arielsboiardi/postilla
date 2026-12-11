@@ -31,9 +31,24 @@ enum StickyNoteDrawing {
             // The text box being typed in: its editor shows it.
             if annotation === TextBoxEditing.hidden { return }
             if annotation.subtypeName == "Text", annotation.shouldDisplay {
-                drawPostIt(in: annotation.bounds, color: annotation.color, context: context)
-            } else if annotation.shouldDisplay, MarkupDrawing.draw(annotation, in: context) {
+                context.saveGState()
+                // Upright, as PDFKit draws notes' icons.
+                let turns = AnnotationSpace.showPage(of: annotation, box: box, in: context) ? annotation.page?.quarterTurns ?? 0 : 0
+                drawPostIt(in: AnnotationSpace.turn(context, about: annotation.bounds, quarterTurns: turns),
+                           color: annotation.color, context: context)
+                context.restoreGState()
+            } else if annotation.shouldDisplay, MarkupDrawing.draws(annotation) {
                 // Squiggly underlines and carets (TextEdits.swift), which PDFKit doesn't draw.
+                context.saveGState()
+                AnnotationSpace.showPage(of: annotation, box: box, in: context)
+                _ = MarkupDrawing.draw(annotation, in: context)
+                context.restoreGState()
+            } else if annotation.shouldDisplay, TextBoxDrawing.draws(annotation) {
+                // Text boxes made or changed here, turned with their page (TextBox.swift).
+                context.saveGState()
+                AnnotationSpace.showPage(of: annotation, box: box, in: context)
+                TextBoxDrawing.draw(annotation, in: context)
+                context.restoreGState()
             } else if annotation.isSignedField {
                 // A signature field with a signature on it: the signature shows, not the
                 // field (on screen, PDFKit's tint of an empty field).
@@ -108,5 +123,40 @@ enum StickyNoteDrawing {
                                    cornerWidth: height / 2, cornerHeight: height / 2, transform: nil))
         }
         context.fillPath()
+    }
+}
+
+/// The space PDFKit gives `PDFAnnotation.draw(with:in:)`. To show a page it gives the
+/// page's own space, not turned or cropped as the page is shown (it turns its own
+/// annotations' drawings itself); to save an annotation's drawing (its /AP), the page's
+/// space clipped to the annotation, whose drawing turns with the page when shown.
+enum AnnotationSpace {
+    /// Whether PDFKit is drawing `annotation` to save its drawing.
+    static func isSaving(_ annotation: PDFAnnotation, box: PDFDisplayBox, in context: CGContext) -> Bool {
+        guard box == .mediaBox else { return false }
+        let clip = context.boundingBoxOfClipPath, bounds = annotation.bounds
+        return abs(clip.minX - bounds.minX) < 0.5 && abs(clip.minY - bounds.minY) < 0.5
+            && abs(clip.width - bounds.width) < 0.5 && abs(clip.height - bounds.height) < 0.5
+    }
+
+    /// Turns and crops `context` as `annotation`'s page is shown, unless PDFKit is saving
+    /// its drawing. Returns whether it's showing the page.
+    @discardableResult
+    static func showPage(of annotation: PDFAnnotation, box: PDFDisplayBox, in context: CGContext) -> Bool {
+        guard !isSaving(annotation, box: box, in: context) else { return false }
+        annotation.page?.transform(context, for: box)
+        return true
+    }
+
+    /// Turns `context` back `quarterTurns` quarter turns (a page's turn) about `rect`'s
+    /// centre, so that what's drawn reads upright on a page so turned. Returns the rect,
+    /// as big, to draw in upright.
+    static func turn(_ context: CGContext, about rect: CGRect, quarterTurns: Int) -> CGRect {
+        guard quarterTurns % 4 != 0 else { return rect }
+        context.translateBy(x: rect.midX, y: rect.midY)
+        context.rotate(by: CGFloat(quarterTurns) * .pi / 2)
+        context.translateBy(x: -rect.midX, y: -rect.midY)
+        let size = TextBoxLayout.upright(rect.size, turns: quarterTurns)
+        return CGRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2, width: size.width, height: size.height)
     }
 }

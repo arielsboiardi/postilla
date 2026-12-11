@@ -1,4 +1,5 @@
 import XCTest
+import PalimpsestKit
 import PDFKit
 import UniformTypeIdentifiers
 
@@ -121,6 +122,103 @@ final class FillSignTests: XCTestCase {
         XCTAssertEqual(StampContent.image(image).inkKey, "image")
         XCTAssertEqual(StampContent.mark(.check).inkKey, "mark")
         XCTAssertEqual(StampContent.standard(.approved).inkKey, "stamp")
+    }
+
+    // MARK: - Stamps on turned pages
+
+    /// A stamp on a turned page (90°, 180°, 270°, and its crop box off the media box's
+    /// corner) is shown where it is on the page, turned with it, and the saved file shows it
+    /// in the same place: where PDFKit draws a Square of its own at the same bounds. PDFKit
+    /// (macOS 27.2) gives a subclass's drawing the page's space unturned, which
+    /// `StampAnnotation.draw` turns (`AnnotationSpace`); the appearance PDFKit saves from
+    /// that drawing is in the stamp's own space. (Made directly, the stamp has no turn of
+    /// its own: it turns with its page.) If PDFKit starts turning a subclass's drawing itself, the stamp
+    /// shown is turned twice and this fails. What it saved and showed is written to
+    /// `TestData/Output`.
+    func testStampsOnTurnedPagesShowWhereTheyAreSaved() throws {
+        let red = PlatformColor(srgbRed: 0.9, green: 0.1, blue: 0.1, alpha: 1)
+        let document = try SaveIntegrityTests.open("export-rotated.pdf")
+        // Wider than high and off the page's centre, so a stamp drawn unturned is told apart.
+        let bounds = CGRect(x: 170, y: 110, width: 90, height: 40)
+        for index in 0..<document.pageCount {
+            let page = try XCTUnwrap(document.page(at: index))
+            page.setBounds(CGRect(x: 15, y: 10, width: 270, height: 185), for: .cropBox)
+            page.addAnnotation(StampAnnotation(content: .mark(.cross), bounds: bounds, ink: red))
+            let square = PDFAnnotation(bounds: bounds, forType: .square, withProperties: nil)
+            square.color = PlatformColor(srgbRed: 0.1, green: 0.1, blue: 0.9, alpha: 1)
+            page.addAnnotation(square)
+        }
+        XCTAssertEqual(document.page(at: 1)?.rotation, 90)
+        let data = try XCTUnwrap(ReplaceLinks.standardData(of: document))
+        try SaveIntegrityTests.write(data, as: "export-rotated with stamps.pdf")
+        let saved = try XCTUnwrap(PDFDocument(data: data))
+        for index in 0..<document.pageCount {
+            let page = try XCTUnwrap(document.page(at: index)), again = try XCTUnwrap(saved.page(at: index))
+            let turn = "\(page.rotation)°"
+            let shown = try ink(of: page, as: "export-rotated with stamps, \(turn) shown.png")
+            let read = try ink(of: again, as: "export-rotated with stamps, \(turn) saved.png")
+            let square = try XCTUnwrap(shown.blue, "\(turn): no square")
+            let stamp = try XCTUnwrap(shown.red, "\(turn): the stamp isn't shown on the page")
+            let savedStamp = try XCTUnwrap(read.red, "\(turn): the saved stamp isn't shown")
+            XCTAssertTrue(square.insetBy(dx: -1, dy: -1).contains(stamp), "\(turn): stamp shown at \(stamp), outside \(square)")
+            XCTAssertEqual(stamp.midX, square.midX, accuracy: 2, "\(turn): stamp shown at \(stamp), square at \(square)")
+            XCTAssertEqual(stamp.midY, square.midY, accuracy: 2, "\(turn): stamp shown at \(stamp), square at \(square)")
+            XCTAssertEqual(read.blue, square, "\(turn): the saved square moved")
+            XCTAssertEqual(savedStamp.minX, stamp.minX, accuracy: 1, "\(turn): saved at \(savedStamp), shown at \(stamp)")
+            XCTAssertEqual(savedStamp.minY, stamp.minY, accuracy: 1, "\(turn): saved at \(savedStamp), shown at \(stamp)")
+            XCTAssertEqual(savedStamp.width, stamp.width, accuracy: 1, "\(turn): saved at \(savedStamp), shown at \(stamp)")
+            XCTAssertEqual(savedStamp.height, stamp.height, accuracy: 1, "\(turn): saved at \(savedStamp), shown at \(stamp)")
+        }
+    }
+
+    /// Where a page as shown (`draw(with: .cropBox)`: turned and cropped) has red ink and
+    /// blue ink, in points from the bottom left of the page as shown. Writes the picture
+    /// to `TestData/Output` as `name`.
+    private func ink(of page: PDFPage, as name: String) throws -> (red: CGRect?, blue: CGRect?) {
+        let box = page.bounds(for: .cropBox)
+        let turned = page.rotation % 180 != 0
+        let width = Int(turned ? box.height : box.width), height = Int(turned ? box.width : box.height)
+        let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                              bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        page.draw(with: .cropBox, to: context)
+        let image = try XCTUnwrap(context.makeImage())
+        try SaveIntegrityTests.write(try pngData(of: NSImage(cgImage: image, size: .zero)), as: name)
+        let bytes = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        var red: CGRect?, blue: CGRect?
+        for row in 0..<height {
+            for x in 0..<width {
+                let i = (row * width + x) * 4
+                let (r, g, b) = (Int(bytes[i]), Int(bytes[i + 1]), Int(bytes[i + 2]))
+                // The first row of the bitmap is the top of the page.
+                let pixel = CGRect(x: x, y: height - 1 - row, width: 1, height: 1)
+                if r > 180, g < 90, b < 90 { red = red?.union(pixel) ?? pixel }
+                if b > 180, r < 90, g < 90 { blue = blue?.union(pixel) ?? pixel }
+            }
+        }
+        return (red, blue)
+    }
+
+    /// What the trial setting keeps of a stamp, PDFKit's picture of it in its own space
+    /// (`StoreAnnotation.pdfKitPicture`), is the stamp at every turn of its page, not blank.
+    func testAStampsPictureIsItsDrawingAtEveryTurn() throws {
+        for degrees in [0, 90, 180, 270] {
+            let document = try XCTUnwrap(PDFDocument(data: TextBoxTurnTests.blank()))
+            let page = try XCTUnwrap(document.page(at: 0))
+            page.rotation = degrees
+            let stamp = StampAnnotation(content: .mark(.cross), bounds: CGRect(x: 170, y: 110, width: 90, height: 40),
+                                        ink: PlatformColor(srgbRed: 0.9, green: 0.1, blue: 0.1, alpha: 1))
+            page.addAnnotation(stamp)
+            let picture = try XCTUnwrap(StoreAnnotation.pdfKitPicture(of: stamp), "\(degrees)°")
+            let drawn = try XCTUnwrap(PDFDocument(data: picture)?.page(at: 0), "\(degrees)°")
+            let ink = try XCTUnwrap(TextBoxTurnTests.ink(on: drawn), "\(degrees)°: the picture is blank")
+            // The cross, a square as high as the stamp, in its middle.
+            XCTAssertEqual(ink.midX, 45, accuracy: 2, "\(degrees)°: \(ink)")
+            XCTAssertEqual(ink.midY, 20, accuracy: 2, "\(degrees)°: \(ink)")
+            XCTAssertGreaterThan(ink.height, 20, "\(degrees)°: \(ink)")
+        }
     }
 
     // MARK: - Signatures from files

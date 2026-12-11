@@ -39,6 +39,10 @@ compare with the documents above (the desktop app's tests write theirs to
 - `buttons filled.pdf` and `buttons filled twice.pdf`: `buttons.pdf` with B chosen and the
   box ticked, then C chosen in that save; `buttons filled in a view.pdf`: the same first
   change, made with the form shown (`ButtonAppearancesTests`);
+- `export-rotated with stamps.pdf`: `export-rotated.pdf` cropped, each page with a red
+  cross stamp and a blue square at the same bounds, and for each turn the page as shown
+  and as saved (`export-rotated with stamps, 90° shown.png`, `… 90° saved.png`, …): the
+  cross sits in the square in both (`FillSignTests`);
 - for every document here, `… copy 1.pdf` … `copy 3.pdf` (Save a Copy three times),
   `… copy from another opening.pdf`, `… saved.pdf` and `… saved twice.pdf` (`SaveIntegrityTests`);
 - for `beamer.pdf`, `article.pdf`, `readme-example.pdf` and `export-marks.pdf`, each save of
