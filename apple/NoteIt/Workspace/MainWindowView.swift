@@ -16,7 +16,12 @@ struct MainWindowView: View {
                     DocumentView(editor: document.editor)
                         .id(document.id)
                         .environment(\.windowTopInset, TabBar.height)
-                        .overlay(alignment: .bottom) { ChangedOnDiskBar(document: document) }
+                        .overlay(alignment: .bottom) {
+                            VStack(spacing: 0) {
+                                WholeSaveBar(document: document)
+                                ChangedOnDiskBar(document: document)
+                            }
+                        }
                 } else {
                     HomeView(workspace: workspace, recents: workspace.recents)
                         .padding(.top, TabBar.height)

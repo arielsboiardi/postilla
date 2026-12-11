@@ -1,3 +1,4 @@
+import PalimpsestKit
 import PDFKit
 
 #if os(macOS)
@@ -43,7 +44,7 @@ final class AnnotatingPDFView: PDFView {
     private var rangeEdit: (annotation: PDFAnnotation, page: PDFPage, end: MarkupEnd, anchor: CGPoint)?
     /// A Replace's caret, following the end of its strikeout while the range changes, and
     /// where it was before.
-    private var rangeCaret: (caret: PDFAnnotation, bounds: CGRect)?
+    private var rangeCaret: (caret: PDFAnnotation, bounds: CGRect, stamp: EditStamp)?
 
     var tool: AnnotationTool { editor?.tool ?? .select }
 
@@ -710,7 +711,7 @@ final class AnnotatingPDFView: PDFView {
             ? CGPoint(x: last.maxX - 0.5, y: last.midY)
             : CGPoint(x: first.minX + 0.5, y: first.midY)
         rangeEdit = (annotation, page, end, anchor)
-        rangeCaret = annotation.replacingCaret.map { ($0, $0.bounds) }
+        rangeCaret = annotation.replacingCaret.map { ($0, $0.bounds, EditStamp($0)) }
         editor.beginLiveEdit(annotation)
         return true
     }
@@ -734,6 +735,7 @@ final class AnnotatingPDFView: PDFView {
         if let caret = rangeCaret?.caret,
            let bounds = AnnotationFactory.replaceCaretBounds(after: edit.annotation, on: edit.page) {
             caret.bounds = bounds
+            caret.markEdited()
             caret.refreshAppearance()
             annotationsChanged(on: edit.page)
         }
@@ -746,10 +748,11 @@ final class AnnotatingPDFView: PDFView {
         rangeEdit = nil
         editor?.endLiveEdit(actionName: "Change Range")
         // The caret's move, undone with the range: put it back, then move it as an edit.
-        if let (caret, before) = rangeCaret {
+        if let (caret, before, stamp) = rangeCaret {
             rangeCaret = nil
             let after = caret.bounds
             caret.bounds = before
+            stamp.apply(to: caret)
             editor?.edit(caret, actionName: "Change Range") { $0.bounds = after }
         }
         return true

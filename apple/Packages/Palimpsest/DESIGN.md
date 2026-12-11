@@ -23,9 +23,11 @@ The Mac app saves through Palimpsest, behind a setting that is on by default. En
 
 About 3,500 lines in `Sources/Palimpsest`, and 1,500 of tests and fixture maker. `swift
 test` runs 56 tests, which check every saved file with Palimpsest, mutool, Core
-Graphics and PDFKit, and compare page renders before and after. NoteIt's bridge
-(`apple/NoteIt/Editor/FileBridge.swift`, about 310 lines) has 8 tests of its own
-(`apple/NoteItTests/IncrementalSaveTests.swift`).
+Graphics and PDFKit, and compare page renders before and after. A second library in
+the package, **PalimpsestKit** (`Sources/PalimpsestKit`, about 600 lines), saves a
+PDFKit document as an update of its file (`FileBridge`, see "Saving PDFKit documents"),
+with tests of its own (`Tests/PalimpsestKitTests`); NoteIt's use of it is tested in
+`apple/NoteItTests/IncrementalSaveTests.swift`.
 
 | File | What it does |
 |---|---|
@@ -36,7 +38,9 @@ Graphics and PDFKit, and compare page renders before and after. NoteIt's bridge
 | `Pages.swift`, `Annotations.swift`, `Appearance.swift` | Pages and inheritance; annotations, builders and removal; importing appearances |
 | `Forms.swift` | The field tree, `setValue`, widget appearances, signature information |
 | `PageEdits.swift` | Rotating, removing, moving, reordering and importing pages; dangling outline items |
-| `EditedCopy.swift` | `adoptEdits(from:pages:)`: taking an editor's changes from a copy another library wrote (NoteIt's bridge) |
+| `EditedCopy.swift` | `adoptEdits(from:pages:)`: taking an editor's changes from a copy another library wrote (`FileBridge`) |
+| `PalimpsestKit/FileBridge.swift` | Saving a PDFKit document as an update of its file: matching, what changed, the read-back check |
+| `PalimpsestKit/EditStamps.swift` | `markEdited()` and `EditStamp`: an app's record of the annotations it changed, undo included |
 
 Where the code differs from the draft above:
 
@@ -257,9 +261,12 @@ Rules the writer follows:
 - **/Info**: `/ModDate` is only changed if the app asks
   (`document.setModificationDate(_:)`), which also updates the XMP `xmp:ModifyDate` if
   there is a /Metadata stream. NoteIt asks for it on every save.
-- **A repaired file** (`wasRepaired`): the new section lists **every** object in use,
-  at the offsets the scan found, and has no /Prev. Readers then never use the broken
-  section. The original bytes are still kept.
+- **A repaired file** (`wasRepaired`) gets no update: `incrementalUpdate()` and
+  `savedData()` throw `PalimpsestError.damaged`. Other readers may read a damaged file
+  otherwise than the repair scan did (an older revision of an object, say), and a
+  section listing the scan's reading would make every reader show it, for objects the
+  editor never touched too. The app writes such a file whole (`rewrittenData()`), when
+  it decides to, as MuPDF and PdfCraft do.
 - **Checking.** Before `savedData()` returns, it parses the result again from its own
   `startxref`. It checks that every changed object reads back equal and that the page
   count hasn't changed, and otherwise it throws. NoteIt never writes a file that fails
@@ -492,31 +499,47 @@ let saved = try document.savedData()
 // their old bytes are still in the file, unreachable.
 ```
 
-## How NoteIt uses it
+## Saving PDFKit documents (PalimpsestKit)
 
 PDFKit keeps doing what it does well: displaying pages, hit-testing, drawing
-annotations while they are edited, undo. Palimpsest writes the file. Between the two
-sits `FileBridge`, in `apple/NoteIt/Editor/FileBridge.swift`.
+annotations while they are edited. Palimpsest writes the file. Between the two sits
+`FileBridge`, in the package's second library, PalimpsestKit, so that any app built on
+PDFKit can save this way. What an app does:
 
-**Opening a file.** NoteIt reads the bytes once and gives the same `Data` to PDFKit and
-to the bridge. The bridge matches each PDFKit page to its page object (by index) and
-each annotation to its object (PDFKit lists a page's annotations in /Annots order, which
-the tests check on every fixture; a popup may be missing on either side). It keeps a
-fingerprint of each annotation: every key PDFKit holds for it, described by content
-(colours as components, actions and destinations by what they point to), never by
-address. A file that can't be matched object for object (encrypted, or with an
-annotation written into /Annots directly) gets no bridge, and is saved whole.
+- open the file with PDFKit, and make a bridge from the same bytes;
+- call `markEdited()` on every annotation it changes, and keep an `EditStamp` with each
+  undo step (applying it on undo puts back the annotation's version and /M);
+- save with `save(_:)`, write what it returns, and call `didSave(_:document:)`.
 
-**Saving.** NoteIt doesn't redraw or rewrite annotations itself. PDFKit writes its copy
-of the document as it does today (`ReplaceLinks.standardData`, with the repairs for
-links, Replace marks and buttons), and the bridge tells Palimpsest what of that copy to
-take (`Document.adoptEdits(from:pages:)`):
+`FileBridge.Options` holds what an app adds: how PDFKit's copy is written (NoteIt runs
+its repairs for links, Replace marks and buttons, `ReplaceLinks.standardData`), how a
+file read back is prepared (as the app prepares one it opens), and which changes PDFKit
+makes on its own aren't edits (for NoteIt, the /A and /Dest PDFKit changes when a
+link's action is read). NoteIt's are `FileBridge.Options.noteIt`.
+
+**Opening a file.** The bridge matches each PDFKit page to its page object (by index;
+media box and rotation must agree) and each annotation to its object: PDFKit lists a
+page's annotations in /Annots order (a popup may be missing on either side), and each
+pair must agree on subtype, /Rect (PDFKit shows note icons 24 points wide, so for them
+the top left corner) and /NM. It keeps each annotation's edit version and a fingerprint:
+every key PDFKit holds for it, described by content (colours as components, actions and
+destinations by what they point to, ink strokes by every point), never by address. A
+file that can't be matched object for object (encrypted, damaged, or with an annotation
+written into /Annots directly) gets no bridge.
+
+**What changed.** An annotation changed if its edit version did (the app said so), or,
+as a safety net, if its fingerprint did; the second is saved all the same and reported
+(`unrecordedChanges`), as a missing `markEdited()` call or something PDFKit changed on
+its own. Widgets of a field count as changed together. An edit undone has its old version
+back, and isn't written.
+
+**Saving.** PDFKit writes its copy of the document, and the bridge tells Palimpsest what
+of it to take (`Document.adoptEdits(from:pages:)`):
 
 - each page: the original page it is, or new (blank, pasted, from another file);
-- each annotation: unchanged (fingerprint the same: the file's object is kept as it is),
-  changed (the copy's dictionary goes into the original object, keeping keys PDFKit
-  drops, such as /StructParent, /OC and /IRT), or new. Widgets of a field count as
-  changed together;
+- each annotation: unchanged (the file's object is kept as it is), changed (the copy's
+  dictionary goes into the original object, keeping keys PDFKit drops, such as
+  /StructParent, /OC and /IRT), or new;
 - popups PDFKit made up for notes that have none are left out; a note's own popup stays.
 
 New annotations get /Type, /P, /NM and (markup) /CreationDate, which PDFKit leaves out.
@@ -525,25 +548,29 @@ colour profile) are copied once per save, and not at all when the file already h
 identical one in its annotations' drawings.
 
 For a changed widget, only its state (/AS) and its field's value (/V, on the field, not
-the widget) are taken; it keeps its own drawings when it has one for its new state. If
+the widget) are taken, with what describes the value (/RV is dropped, a choice field's
+/I worked out again); it keeps its own drawings when it has one for its new state. If
 neither it nor the copy has a drawing for that state (PDFKit's `/ChoiceN` names),
-Palimpsest refuses rather than write a button that shows nothing.
+Palimpsest refuses rather than write a button that shows nothing. Signature fields are
+never taken.
 
 Pages missing from the copy are removed, the order is the copy's, and a rotation that
 differs is set on the page. Nothing changed means nothing written: a save without edits
-leaves the file as it was, byte for byte (tested on every document in `apple/TestData`).
-After a save the bridge matches the document again to what was written, so each save
-adds one update to the one before.
+leaves the file as it was, byte for byte. After a save the bridge matches the document
+again to what was written, so each save adds one update to the one before.
 
-This differs from the draft, which recorded every edit alongside undo and drew each
-appearance into a Form XObject: comparing fingerprints at save time catches every edit
-(form values included) without touching `EditorState`, and PDFKit's copy already has
-the appearances and NoteIt's repairs.
+**Reading back.** Before an update is returned, PDFKit opens it, and on every page the
+save changed, each annotation must read back as the document shows it, wherever
+PDFKit's own copy does (what that copy doesn't keep either, such as the size PDFKit
+gives a new note, no save can). A widget moved, say, isn't in the update (only its
+value and state are), and the check catches it.
 
-**Fallbacks.** If Palimpsest refuses or throws, NoteIt saves PDFKit's copy, as before,
-and logs why (`Logger` subsystem "NoteIt", category "Save"). Settings ▸ "Add changes to
-the end of the file" turns the bridge off. The repair code (`LinkTargets`,
-`ReplaceLinks`, `ButtonAppearances`) stays: PDFKit's copy still goes through it.
+**Falling back.** Whenever an update can't be made (Palimpsest refuses, or the read-back
+differs), `save` returns PDFKit's copy, saying why (`Saved.whyWhole`), and the app
+decides. NoteIt never writes it over a signed file (whose signatures an update keeps
+valid for what they sign, and a new file removes): it says so and offers Save a Copy.
+Other files are written whole, and a bar says why the first time. Settings ▸ "Add
+changes to the end of the file" turns the bridge off.
 
 **Untitled documents** have no file to add to: their first save is PDFKit's, and later
 saves add to it.
@@ -671,4 +698,4 @@ again in tests. NoteIt's bridge would be about 600 lines.
 3. **Annotation matching on open.** This design uses the same heuristics as
    `ReplaceLinks.filePairs`. A stricter option would give up and save through PDFKit
    when any annotation on a changed page can't be matched with certainty.
-4. **The name `FileBridge`** for NoteIt's layer.
+4. **The name `FileBridge`** for PalimpsestKit's PDFKit layer.

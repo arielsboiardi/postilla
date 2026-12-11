@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import PalimpsestKit
 import PDFKit
 import UniformTypeIdentifiers
 
@@ -39,11 +40,21 @@ final class OpenDocument: ObservableObject, Identifiable {
     /// The file changed on disk and wasn't read again: the bar offers to.
     @Published private(set) var changedOnDisk = false
 
+    /// Why the last save wrote the whole file anew rather than adding the changes at its
+    /// end, shown in a bar the first time (nil: not shown).
+    @Published private(set) var wholeSaveNotice: String?
+    private var wholeSaveNoticeShown = false
+
     var title: String { url?.deletingPathExtension().lastPathComponent ?? untitledName }
 
     /// Saves the file as an incremental update (see `FileBridge`); nil for untitled
     /// documents, and files it can't match.
     private var bridge: FileBridge?
+    /// Why there's no bridge for the file.
+    private var bridgeProblem: String?
+    /// The file was signed when read. Its signatures stay valid for the part they sign
+    /// when changes are added at its end, so it's never written anew.
+    private let isSignedFile: Bool
 
     /// Whether we started security-scoped access (files reopened from bookmarks).
     private var scopedAccess: Bool
@@ -88,7 +99,8 @@ final class OpenDocument: ObservableObject, Identifiable {
         self.url = url
         untitledName = ""
         self.scopedAccess = scopedAccess
-        protectsSignatures = SignedPDF.isSigned(data)
+        isSignedFile = SignedPDF.isSigned(data)
+        protectsSignatures = isSignedFile
         editor = EditorState(document: pdf)
         editor.readingURL = url
         editor.undoManager = undoManager
@@ -96,8 +108,9 @@ final class OpenDocument: ObservableObject, Identifiable {
         editor.onChange = { [weak self] in self?.didEdit() }
         watcher = FileWatcher(url: url) { [weak self] in self?.fileChanged() }
         do {
-            bridge = try FileBridge(data: data, document: pdf)
+            bridge = try FileBridge(data: data, document: pdf, options: .noteIt)
         } catch {
+            bridgeProblem = error.localizedDescription
             FileBridge.log.notice("\(url.lastPathComponent, privacy: .private) will be saved whole: \(error.localizedDescription, privacy: .public)")
         }
     }
@@ -108,6 +121,7 @@ final class OpenDocument: ObservableObject, Identifiable {
         untitledName = name
         scopedAccess = false
         protectsSignatures = false
+        isSignedFile = false
         editor = EditorState(document: pdf)
         editor.undoManager = undoManager
         isEdited = true
@@ -171,6 +185,20 @@ final class OpenDocument: ObservableObject, Identifiable {
             guard alert.runModal() == .alertFirstButtonReturn else { return }
         }
         writeChanges()
+        reportSaveError()
+    }
+
+    /// The dismissed notice of a whole save.
+    func dismissWholeSaveNotice() { wholeSaveNotice = nil }
+
+    /// After a save the user asked for: says why it failed, if it did.
+    private func reportSaveError() {
+        guard let saveError else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "“\(title)” couldn't be saved."
+        alert.informativeText = saveError
+        alert.runModal()
     }
 
     /// Before the tab closes or the app quits: saves changes if autosave may, otherwise
@@ -213,6 +241,7 @@ final class OpenDocument: ObservableObject, Identifiable {
         switch buttons[chosen] {
         case "Save", "Save Anyway":
             writeChanges()
+            reportSaveError()
             return !hasUnsavedChanges
         case "Save a Copy…":
             return saveCopyBeforeClosing()
@@ -295,13 +324,20 @@ final class OpenDocument: ObservableObject, Identifiable {
         pendingSave?.cancel()
         pendingSave = nil
         guard hasUnsavedChanges || force, let url else { return }
-        guard let data = fileData() else {
+        guard let saved = fileData() else {
             saveError = "The document couldn't be converted to PDF data."
             return
         }
+        if let why = saved.whyWhole, isSignedFile {
+            saveError = "The changes can't be added to the end of this signed file (\(why)), and writing it anew "
+                + "would remove its signatures. Save a Copy keeps your changes in another file."
+            return
+        }
+        let data = saved.data
         do {
             try Self.write(data, to: url)
             didWrite(data)
+            noteWholeSave(saved)
             stamp = FileStamp(url)
             changedOnDisk = false
             isEdited = false
@@ -315,10 +351,23 @@ final class OpenDocument: ObservableObject, Identifiable {
     }
 
     /// The document as a file: the file it was read from with the changes added at its
-    /// end (see `FileBridge`), or else PDFKit's copy of it, written anew. nil if PDFKit
-    /// can't write it.
-    private func fileData() -> Data? {
-        FileBridge.fileData(of: editor.document, bridge: ReadingSettings.savesUpdates ? bridge : nil)?.data
+    /// end (see `FileBridge`), or else PDFKit's copy of it, written anew (`whyWhole` says
+    /// why, unless the setting asks for that). nil if PDFKit can't write it.
+    private func fileData() -> FileBridge.Saved? {
+        guard ReadingSettings.savesUpdates, url != nil, let bridge else {
+            guard let copy = ReplaceLinks.standardData(of: editor.document) else { return nil }
+            // A file NoteIt couldn't add to says why.
+            let why = ReadingSettings.savesUpdates && url != nil ? bridgeProblem ?? "the file couldn't be matched" : nil
+            return FileBridge.Saved(data: copy, incremental: false, whyWhole: why)
+        }
+        return bridge.save(editor.document)
+    }
+
+    /// Shows, the first time, that a save wrote the whole file anew.
+    private func noteWholeSave(_ saved: FileBridge.Saved) {
+        guard let why = saved.whyWhole, !wholeSaveNoticeShown else { return }
+        wholeSaveNoticeShown = true
+        wholeSaveNotice = why
     }
 
     /// `data` was written as the document's file: later saves build on it (also when
@@ -328,11 +377,13 @@ final class OpenDocument: ObservableObject, Identifiable {
             if let bridge {
                 try bridge.didSave(data, document: editor.document)
             } else {
-                bridge = try FileBridge(data: data, document: editor.document)
+                bridge = try FileBridge(data: data, document: editor.document, options: .noteIt)
             }
+            bridgeProblem = nil
         } catch {
             FileBridge.log.notice("Later saves will be whole: \(error.localizedDescription, privacy: .public)")
             self.bridge = nil
+            bridgeProblem = error.localizedDescription
         }
     }
 
@@ -356,17 +407,18 @@ final class OpenDocument: ObservableObject, Identifiable {
     /// saves go there; the old file is left as it was).
     func save(as newURL: URL) {
         if let url, newURL.standardizedFileURL == url.standardizedFileURL { return writeChanges(force: true) }
-        guard let data = fileData() else {
+        guard let saved = fileData() else {
             saveError = "The document couldn't be converted to PDF data."
             return
         }
         do {
-            try Self.write(data, to: newURL)
+            try Self.write(saved.data, to: newURL)
         } catch {
             saveError = error.localizedDescription
             return
         }
-        didWrite(data)
+        didWrite(saved.data)
+        noteWholeSave(saved)
         pendingSave?.cancel()
         // The save panel gave access to the new file; the old one isn't needed any more.
         if scopedAccess { url?.stopAccessingSecurityScopedResource() }
@@ -386,11 +438,11 @@ final class OpenDocument: ObservableObject, Identifiable {
     /// File ▸ Save a Copy…: writes the document to `copyURL`. It stays with its own
     /// file, unsaved changes included. Returns an error message if that failed.
     func saveCopy(to copyURL: URL) -> String? {
-        guard let data = fileData() else {
+        guard let saved = fileData() else {
             return "The document couldn't be converted to PDF data."
         }
         do {
-            try Self.write(data, to: copyURL)
+            try Self.write(saved.data, to: copyURL)
             return nil
         } catch {
             return error.localizedDescription

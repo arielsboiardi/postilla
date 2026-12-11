@@ -32,6 +32,9 @@ enum LinkTargets {
         }
     }
 
+    /// Whether `link` was noted above: an /A it has is PDFKit's, not an edit.
+    static func cameWithDestination(_ link: PDFAnnotation) -> Bool { destinationLinks.contains(link) }
+
     /// Takes off the actions PDFKit gave the links noted above, so they're saved (or
     /// copied) as they came. PDFKit adds an /A when a link's `action` is read (by the app
     /// or by PDFKit itself, on hover) and would save it with a page it can't find again

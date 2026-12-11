@@ -1,4 +1,5 @@
 import Palimpsest
+import PalimpsestKit
 import PDFKit
 import XCTest
 
@@ -23,7 +24,7 @@ final class IncrementalSaveTests: XCTestCase {
             original = data
             pdf = try XCTUnwrap(PDFDocument(data: data))
             editor = EditorState(document: pdf)
-            bridge = try FileBridge(data: data, document: pdf)
+            bridge = try FileBridge(data: data, document: pdf, options: .noteIt)
             draw()
         }
 
@@ -34,10 +35,12 @@ final class IncrementalSaveTests: XCTestCase {
             }
         }
 
-        /// Saves as the app does; then later saves build on it.
-        func save(as name: String) throws -> (data: Data, incremental: Bool) {
+        /// Saves as the app does; then later saves build on it. Every change the save
+        /// writes must have been recorded by the edit that made it.
+        func save(as name: String, file: StaticString = #filePath, line: UInt = #line) throws -> FileBridge.Saved {
             draw()
-            let saved = try XCTUnwrap(FileBridge.fileData(of: pdf, bridge: bridge))
+            let saved = try XCTUnwrap(bridge.save(pdf))
+            XCTAssertEqual(bridge.unrecordedChanges, [], "changes no edit recorded", file: file, line: line)
             try SaveIntegrityTests.write(saved.data, as: name)
             try bridge.didSave(saved.data, document: pdf)
             return saved
@@ -62,7 +65,7 @@ final class IncrementalSaveTests: XCTestCase {
         for name in try SaveIntegrityTests.documents() {
             let session = try Session(name)
             let saved = try session.save(as: "\(SaveIntegrityTests.stem(name)) saved as update.pdf")
-            XCTAssertTrue(saved.incremental, name)
+            XCTAssertTrue(saved.incremental, "\(name): \(saved.whyWhole ?? "")")
             XCTAssertEqual(saved.data, session.original, "\(name): a save without edits changed the file")
         }
     }
@@ -87,7 +90,7 @@ final class IncrementalSaveTests: XCTestCase {
         session.editor.addArea(CGRect(x: 100, y: 100, width: 120, height: 60), on: page)
 
         let saved = try session.save(as: "readme-example edited as update.pdf")
-        XCTAssertTrue(saved.incremental)
+        XCTAssertTrue(saved.incremental, saved.whyWhole ?? "")
         try assertUpdate(saved.data, of: session.original)
 
         let back = try Palimpsest.Document(data: saved.data)
@@ -114,7 +117,8 @@ final class IncrementalSaveTests: XCTestCase {
         let first = try session.save(as: "readme-example saved once as update.pdf")
         session.editor.addArea(CGRect(x: 100, y: 100, width: 120, height: 60), on: page)
         let second = try session.save(as: "readme-example saved twice as update.pdf")
-        XCTAssertTrue(first.incremental && second.incremental)
+        XCTAssertTrue(first.incremental, first.whyWhole ?? "")
+        XCTAssertTrue(second.incremental, second.whyWhole ?? "")
         try assertUpdate(first.data, of: session.original)
         try assertUpdate(second.data, of: first.data)
         func updates(_ data: Data) -> Int { data.ranges(of: Data("%%EOF".utf8)).count }
@@ -139,7 +143,8 @@ final class IncrementalSaveTests: XCTestCase {
         let first = try session.save(as: "readme-example highlights as update.pdf")
         session.editor.add([highlight(520)], actionName: "Highlight")
         let second = try session.save(as: "readme-example more highlights as update.pdf")
-        XCTAssertTrue(first.incremental && second.incremental)
+        XCTAssertTrue(first.incremental, first.whyWhole ?? "")
+        XCTAssertTrue(second.incremental, second.whyWhole ?? "")
         XCTAssertLessThanOrEqual(try Self.profiles(in: second.data), profilesBefore + 1)
 
         // And the new ones say which page they're on, with a name and a creation date.
@@ -174,7 +179,7 @@ final class IncrementalSaveTests: XCTestCase {
         session.editor.pressButton(try Self.widget("size", 1, in: session.pdf))   // B
         session.editor.pressButton(try Self.widget("agree", 0, in: session.pdf))
         let saved = try session.save(as: "buttons filled as update.pdf")
-        XCTAssertTrue(saved.incremental)
+        XCTAssertTrue(saved.incremental, saved.whyWhole ?? "")
         try assertUpdate(saved.data, of: session.original)
         try ButtonAppearancesTests.check(saved.data, chosen: "B")
         // The drawings are the file's own, not copies.
@@ -185,7 +190,7 @@ final class IncrementalSaveTests: XCTestCase {
 
         session.editor.pressButton(try Self.widget("size", 2, in: session.pdf))   // C
         let again = try session.save(as: "buttons filled twice as update.pdf")
-        XCTAssertTrue(again.incremental)
+        XCTAssertTrue(again.incremental, again.whyWhole ?? "")
         try assertUpdate(again.data, of: saved.data)
         try ButtonAppearancesTests.check(again.data, chosen: "C")
     }
@@ -202,7 +207,7 @@ final class IncrementalSaveTests: XCTestCase {
         session.editor.movePages([2], to: 0)          // the last page first
         XCTAssertNotNil(session.editor.insertBlankPage(at: 1))
         let saved = try session.save(as: "export-rotated pages edited as update.pdf")
-        XCTAssertTrue(saved.incremental)
+        XCTAssertTrue(saved.incremental, saved.whyWhole ?? "")
         try assertUpdate(saved.data, of: session.original)
 
         let back = try Palimpsest.Document(data: saved.data)
@@ -223,7 +228,7 @@ final class IncrementalSaveTests: XCTestCase {
         let range = try session.editor.insertPages(fromFiles: [other], at: 1)
         XCTAssertEqual(range, 1..<3)
         let saved = try session.save(as: "readme-example with pages added as update.pdf")
-        XCTAssertTrue(saved.incremental)
+        XCTAssertTrue(saved.incremental, saved.whyWhole ?? "")
         try assertUpdate(saved.data, of: session.original)
         let reopened = try XCTUnwrap(PDFDocument(data: saved.data))
         XCTAssertEqual(reopened.pageCount, 3)
@@ -236,7 +241,96 @@ final class IncrementalSaveTests: XCTestCase {
         }
     }
 
+    // MARK: What counts as changed
+
+    /// An edit undone leaves the annotation as the file has it: nothing is written.
+    func testAnEditUndoneWritesNothing() throws {
+        let session = try Session("readme-example.pdf")
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        session.editor.undoManager = undo
+        let highlight = try XCTUnwrap(session.pdf.page(at: 0)?.annotations.first { $0.type == "Highlight" })
+        undo.beginUndoGrouping()
+        session.editor.edit(highlight, actionName: "Colour") { $0.color = .systemGreen }
+        undo.endUndoGrouping()
+        undo.undo()
+        let saved = try session.save(as: "readme-example edited and undone.pdf")
+        XCTAssertEqual(saved.data, session.original)
+        // Redone, it is written.
+        undo.redo()
+        let redone = try session.save(as: "readme-example edited, undone and redone.pdf")
+        XCTAssertTrue(redone.incremental, redone.whyWhole ?? "")
+        try assertUpdate(redone.data, of: session.original)
+    }
+
+    /// Following a link (PDFKit reads its action, which adds an /A) isn't an edit.
+    func testReadingLinksWritesNothing() throws {
+        let session = try Session("links.pdf")
+        for index in 0..<session.pdf.pageCount {
+            for link in session.pdf.page(at: index)?.annotations ?? [] where link.type == "Link" { _ = link.action }
+        }
+        let saved = try session.save(as: "links read as update.pdf")
+        XCTAssertEqual(saved.data, session.original)
+    }
+
+    /// Ink strokes changed in place are saved: by the edit that changes them, and, should
+    /// an edit forget to say so, because the fingerprint describes every point.
+    func testInkStrokesChangedAreSaved() throws {
+        let session = try Session("readme-example.pdf")
+        let page = try XCTUnwrap(session.pdf.page(at: 0))
+        session.editor.addInk(points: [CGPoint(x: 100, y: 100), CGPoint(x: 200, y: 150), CGPoint(x: 300, y: 100)], on: page)
+        let first = try session.save(as: "readme-example ink as update.pdf")
+        let ink = try XCTUnwrap(page.annotations.last { $0.type == "Ink" })
+        func strokes(_ data: Data) throws -> [[CGPoint]] {
+            let back = try Palimpsest.Document(data: data)
+            return try XCTUnwrap(try back.page(at: 0).annotations.last { $0.subtype == "Ink" }?.inkList)
+        }
+        func replaceStroke(_ y: CGFloat) {
+            let path = PlatformBezierPath()
+            path.move(to: CGPoint(x: 10, y: y))
+            path.addLine(to: CGPoint(x: 90, y: y + 20))
+            for old in ink.paths ?? [] { ink.remove(old) }
+            ink.add(path)
+        }
+        // Through an edit.
+        session.editor.edit(ink, actionName: "Change Stroke") { _ in replaceStroke(5) }
+        let second = try session.save(as: "readme-example ink changed as update.pdf")
+        XCTAssertNotEqual(try strokes(second.data), try strokes(first.data))
+        // Behind the editor's back: still saved, and reported.
+        replaceStroke(25)
+        let third = try XCTUnwrap(session.bridge.save(session.pdf))
+        XCTAssertTrue(third.incremental, third.whyWhole ?? "")
+        XCTAssertNotEqual(try strokes(third.data), try strokes(second.data))
+        XCTAssertEqual(session.bridge.unrecordedChanges.count, 1)
+        XCTAssertTrue(session.bridge.unrecordedChanges.first?.hasPrefix("Ink") == true)
+    }
+
     // MARK: Falling back
+
+    /// A change the update can't carry (a field moved: only its value and state are taken)
+    /// is caught by reading the file back, and the file is saved whole, saying why.
+    func testChangesTheUpdateDropsAreCaughtByReadingBack() throws {
+        let session = try Session("buttons.pdf")
+        let box = try Self.widget("agree", 0, in: session.pdf)
+        session.editor.edit(box, actionName: "Move") { $0.bounds = $0.bounds.offsetBy(dx: 40, dy: 0) }
+        let saved = try XCTUnwrap(session.bridge.save(session.pdf))
+        XCTAssertFalse(saved.incremental)
+        XCTAssertTrue(saved.whyWhole?.contains("/Rect") == true, saved.whyWhole ?? "")
+    }
+
+    /// A file that needed repair to be read takes no update: it's saved whole.
+    func testDamagedFilesAreSavedWhole() throws {
+        var data = try Data(contentsOf: SaveIntegrityTests.data.appendingPathComponent("readme-example.pdf"))
+        // Every object (and the cross-reference) a few bytes from where the file says.
+        let header = try XCTUnwrap(data.firstIndex(of: 0x0A))
+        data.insert(contentsOf: Data("   ".utf8), at: header + 1)
+        let pdf = try XCTUnwrap(PDFDocument(data: data))
+        _ = EditorState(document: pdf)
+        XCTAssertThrowsError(try FileBridge(data: data, document: pdf, options: .noteIt)) { error in
+            XCTAssertEqual((error as? LocalizedError)?.errorDescription, "the file is damaged")
+        }
+    }
+
 
     /// A file whose annotations PDFKit doesn't list as the file has them (one written in
     /// the page, not as an object of its own) isn't matched: it's saved whole, as before.
@@ -253,9 +347,9 @@ final class IncrementalSaveTests: XCTestCase {
 
         let pdf = try XCTUnwrap(PDFDocument(data: data))
         _ = EditorState(document: pdf)
-        XCTAssertThrowsError(try FileBridge(data: data, document: pdf))
-        let saved = try XCTUnwrap(FileBridge.fileData(of: pdf, bridge: nil))
-        XCTAssertFalse(saved.incremental)
+        XCTAssertThrowsError(try FileBridge(data: data, document: pdf, options: .noteIt))
+        // So OpenDocument saves PDFKit's copy.
+        XCTAssertNotNil(ReplaceLinks.standardData(of: pdf))
     }
 
     // MARK: Helpers

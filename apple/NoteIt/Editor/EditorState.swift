@@ -1,4 +1,5 @@
 import SwiftUI
+import PalimpsestKit
 import PDFKit
 import Combine
 
@@ -257,15 +258,20 @@ final class EditorState: ObservableObject {
 
     init(document: PDFDocument) {
         self.document = document
-        // Replace marks as one mark each: PDFKit doesn't read their /IRT link. (Not an
-        // edit: nothing is saved for it.)
-        ReplaceLinks.linkPairs(in: document)
-        // Links that go to a /Dest, so saving keeps them so (see `LinkTargets`).
         let pages = (0..<document.pageCount).compactMap { document.page(at: $0) }
+        // Links that go to a /Dest, so saving keeps them so (see `LinkTargets`).
         LinkTargets.noteDestinationLinks(on: pages)
         // Buttons' drawings for each state, before PDFKit draws any anew (see
         // `ButtonAppearances`).
         ButtonAppearances.noteSources(on: pages)
+        Self.readNoteItState(of: document)
+    }
+
+    /// What NoteIt reads of a document beyond what PDFKit does (not edits: nothing is saved
+    /// for it). Also done to a saved file read back, to compare it with the document.
+    static func readNoteItState(of document: PDFDocument) {
+        // Replace marks as one mark each: PDFKit doesn't read their /IRT link.
+        ReplaceLinks.linkPairs(in: document)
         // Opacity, fills and missing outlines, as stored in NoteIt's keys (PDFKit doesn't
         // read them back on its own).
         for index in 0..<document.pageCount {
@@ -979,6 +985,7 @@ final class EditorState: ObservableObject {
         guard let annotation = textEditingAnnotation else { return }
         annotation.contents = text
         annotation.fitText()
+        annotation.markEdited()
         if let page = annotation.page { pdfView?.annotationsChanged(on: page) }
         refreshOverlays()
     }
@@ -991,6 +998,7 @@ final class EditorState: ObservableObject {
             return
         }
         change(annotation)
+        annotation.markEdited()
         annotation.refreshAppearance()
         if let page = annotation.page { pdfView?.annotationsChanged(on: page) }
         revision += 1
@@ -1034,8 +1042,10 @@ final class EditorState: ObservableObject {
                 delete(annotation)
             } else if before != AnnotationSnapshot(annotation) {
                 annotation.modificationDate = Date()
+                annotation.markEdited()
                 registerRestore(before, of: annotation, actionName: "Edit Text")
             } else {
+                before.stamp.value.apply(to: annotation)
                 pdfView?.annotationsChanged(on: page)
                 refreshOverlays()
             }
@@ -1118,8 +1128,9 @@ final class EditorState: ObservableObject {
             if annotation.color == before.color { annotation.color = annotation.caretColor }
         }
         annotation.refreshAppearance()
-        annotation.modificationDate = Date()
         guard before != AnnotationSnapshot(annotation) else { return }
+        annotation.modificationDate = Date()
+        annotation.markEdited()
         registerRestore(before, of: annotation, actionName: actionName)
     }
 
@@ -1130,6 +1141,7 @@ final class EditorState: ObservableObject {
 
     func liveEdit(_ annotation: PDFAnnotation, change: (PDFAnnotation) -> Void) {
         change(annotation)
+        annotation.markEdited()
         annotation.refreshAppearance()
         if let page = annotation.page { pdfView?.annotationsChanged(on: page) }
         refreshOverlays()
@@ -1138,8 +1150,10 @@ final class EditorState: ObservableObject {
     func endLiveEdit(actionName: String) {
         guard let (annotation, before) = liveEdit else { return }
         liveEdit = nil
-        guard before != AnnotationSnapshot(annotation) else { return }
+        // Back where it started: the state it had, which a save needn't write.
+        guard before != AnnotationSnapshot(annotation) else { return before.stamp.value.apply(to: annotation) }
         annotation.modificationDate = Date()
+        annotation.markEdited()
         registerRestore(before, of: annotation, actionName: actionName)
     }
 
@@ -1450,8 +1464,15 @@ struct AnnotationSnapshot: Equatable {
     let fontColor: PlatformColor?
     let alignment: NSTextAlignment
     let growsWithText: Bool
+    /// An ink annotation's strokes.
+    let strokes: InkStrokes?
+    /// Which edit this state is (see `EditStamp`): not compared, two snapshots with the
+    /// same properties are the same state.
+    let stamp: Uncompared<EditStamp>
 
     init(_ annotation: PDFAnnotation) {
+        stamp = Uncompared(EditStamp(annotation))
+        strokes = annotation.subtypeName == "Ink" ? InkStrokes(annotation) : nil
         bounds = annotation.bounds
         color = annotation.color
         contents = annotation.contents
@@ -1475,6 +1496,7 @@ struct AnnotationSnapshot: Equatable {
     }
 
     func apply(to annotation: PDFAnnotation) {
+        strokes?.apply(to: annotation)
         annotation.bounds = bounds
         if let quadPoints { annotation.quadrilateralPoints = quadPoints.map { NSValue(pdfPoint: $0) } }
         annotation.color = color
@@ -1495,6 +1517,7 @@ struct AnnotationSnapshot: Equatable {
             annotation.bounds = bounds
         }
         annotation.refreshAppearance()
+        stamp.value.apply(to: annotation)
     }
 }
 
@@ -1634,4 +1657,42 @@ struct LinkPreviewState: Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.content.id == rhs.content.id && lhs.anchor == rhs.anchor
     }
+}
+
+/// An ink annotation's strokes, copied: equal when every point is.
+struct InkStrokes: Equatable {
+    private let paths: [PlatformBezierPath]
+    private let points: [[CGPoint]]
+
+    init(_ annotation: PDFAnnotation) {
+        paths = (annotation.paths ?? []).map { $0.copy() as! PlatformBezierPath }
+        points = paths.map { path in
+            var points: [CGPoint] = []
+            path.cgPath.applyWithBlock { element in
+                let count: Int
+                switch element.pointee.type {
+                case .moveToPoint, .addLineToPoint: count = 1
+                case .addQuadCurveToPoint: count = 2
+                case .addCurveToPoint: count = 3
+                default: count = 0
+                }
+                for k in 0..<count { points.append(element.pointee.points[k]) }
+            }
+            return points
+        }
+    }
+
+    func apply(to annotation: PDFAnnotation) {
+        for old in annotation.paths ?? [] { annotation.remove(old) }
+        for path in paths { annotation.add(path.copy() as! PlatformBezierPath) }
+    }
+
+    static func == (a: InkStrokes, b: InkStrokes) -> Bool { a.points == b.points }
+}
+
+/// A value that equality leaves out: any two are equal.
+struct Uncompared<Value>: Equatable {
+    let value: Value
+    init(_ value: Value) { self.value = value }
+    static func == (_: Uncompared, _: Uncompared) -> Bool { true }
 }

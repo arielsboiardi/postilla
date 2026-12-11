@@ -1,3 +1,4 @@
+import PalimpsestKit
 import PDFKit
 
 /// Filling in a PDF's form: text fields, checkboxes, radio buttons, combo boxes and lists.
@@ -85,6 +86,7 @@ struct FieldValues {
         let string: String?
         let on: Bool
         let stateName: String
+        let stamp: EditStamp
     }
 
     let entries: [Entry]
@@ -95,7 +97,8 @@ struct FieldValues {
             return Entry(annotation: annotation,
                          string: isButton ? nil : annotation.widgetStringValue,
                          on: isButton && annotation.isButtonOn,
-                         stateName: isButton ? annotation.onStateName : "")
+                         stateName: isButton ? annotation.onStateName : "",
+                         stamp: EditStamp(annotation))
         }
     }
 
@@ -106,6 +109,7 @@ struct FieldValues {
             } else {
                 entry.annotation.widgetStringValue = entry.string ?? ""
             }
+            entry.stamp.apply(to: entry.annotation)
         }
     }
 
@@ -158,9 +162,10 @@ extension EditorState {
         }
         let before = FieldValues(widgets)
         change()
-        let after = FieldValues(widgets)
-        guard !before.sameValues(as: after) else { return }
-        registerFieldRestore(before, current: after, actionName: actionName)
+        guard !before.sameValues(as: FieldValues(widgets)) else { return }
+        // A field's widgets show one value: all of them changed.
+        for widget in widgets { widget.markEdited() }
+        registerFieldRestore(before, current: FieldValues(widgets), actionName: actionName)
     }
 
     private func registerFieldRestore(_ snapshot: FieldValues, current: FieldValues, actionName: String) {

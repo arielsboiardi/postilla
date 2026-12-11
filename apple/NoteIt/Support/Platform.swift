@@ -19,6 +19,7 @@ extension PlatformBezierPath {
 extension NSValue {
     convenience init(pdfPoint: CGPoint) { self.init(point: pdfPoint) }
     var pdfPoint: CGPoint { pointValue }
+    var pdfRect: CGRect { rectValue }
 }
 
 func copyToPasteboard(_ string: String) {
@@ -47,6 +48,7 @@ extension Image {
 extension NSValue {
     convenience init(pdfPoint: CGPoint) { self.init(cgPoint: pdfPoint) }
     var pdfPoint: CGPoint { cgPointValue }
+    var pdfRect: CGRect { cgRectValue }
 }
 
 func copyToPasteboard(_ string: String) {

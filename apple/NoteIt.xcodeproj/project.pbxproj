@@ -9,6 +9,8 @@
 /* Begin PBXBuildFile section */
 		1A00000000000000000000A1 /* Palimpsest in Frameworks */ = {isa = PBXBuildFile; productRef = 1A00000000000000000000A3 /* Palimpsest */; };
 		1A00000000000000000000A2 /* Palimpsest in Frameworks */ = {isa = PBXBuildFile; productRef = 1A00000000000000000000A4 /* Palimpsest */; };
+		1A00000000000000000000A5 /* PalimpsestKit in Frameworks */ = {isa = PBXBuildFile; productRef = 1A00000000000000000000A7 /* PalimpsestKit */; };
+		1A00000000000000000000A6 /* PalimpsestKit in Frameworks */ = {isa = PBXBuildFile; productRef = 1A00000000000000000000A8 /* PalimpsestKit */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -50,6 +52,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				1A00000000000000000000A1 /* Palimpsest in Frameworks */,
+				1A00000000000000000000A5 /* PalimpsestKit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -58,6 +61,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				1A00000000000000000000A2 /* Palimpsest in Frameworks */,
+				1A00000000000000000000A6 /* PalimpsestKit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -113,6 +117,7 @@
 			name = NoteIt;
 			packageProductDependencies = (
 				1A00000000000000000000A3 /* Palimpsest */,
+				1A00000000000000000000A7 /* PalimpsestKit */,
 			);
 			productName = NoteIt;
 			productReference = 1A0000000000000000000001 /* NoteIt.app */;
@@ -137,6 +142,7 @@
 			name = NoteItTests;
 			packageProductDependencies = (
 				1A00000000000000000000A4 /* Palimpsest */,
+				1A00000000000000000000A8 /* PalimpsestKit */,
 			);
 			productName = NoteItTests;
 			productReference = 1A0000000000000000000020 /* NoteItTests.xctest */;
@@ -430,6 +436,16 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 1A00000000000000000000A0 /* XCLocalSwiftPackageReference "Packages/Palimpsest" */;
 			productName = Palimpsest;
+		};
+		1A00000000000000000000A7 /* PalimpsestKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 1A00000000000000000000A0 /* XCLocalSwiftPackageReference "Packages/Palimpsest" */;
+			productName = PalimpsestKit;
+		};
+		1A00000000000000000000A8 /* PalimpsestKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 1A00000000000000000000A0 /* XCLocalSwiftPackageReference "Packages/Palimpsest" */;
+			productName = PalimpsestKit;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};
