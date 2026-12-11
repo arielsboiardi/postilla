@@ -195,3 +195,124 @@ public enum Appearance {
         return document.add(.stream(PDFStream(dictionary: d, data: content)))
     }
 }
+
+// MARK: Drawing appearances
+
+extension Appearance {
+    /// Draws a square or circle annotation's appearance from its keys (12.5.6.8): its
+    /// border (/BS /W, default 1; /BS /S /D with /D for a dashed one), /C for the line,
+    /// /IC for the inside, /CA for the opacity, /RD for the space between /Rect and the
+    /// shape. Returns the new Form XObject; set it as the annotation's /AP /N.
+    ///
+    /// `lineOpacity` and `fillOpacity`, when given, are drawn instead of /CA, for an app
+    /// that keeps the line's and the inside's opacity apart (in keys of its own).
+    public static func drawShape(_ annotation: Annotation, lineOpacity: Double? = nil, fillOpacity: Double? = nil,
+                                 in document: Document) throws -> ObjectID {
+        guard let subtype = annotation.subtype, subtype == "Square" || subtype == "Circle" else {
+            throw PalimpsestError.unsupported("drawing a \(annotation.subtype?.string ?? "untyped") annotation")
+        }
+        let rect = annotation.rect.standardized
+        let bs = annotation.dictionary["BS"]?.dictionaryValue
+        let width = max(0, bs?.number("W") ?? annotation.dictionary["Border"]?.arrayValue?.dropFirst(2).first?.numberValue ?? 1)
+        let rd = annotation.dictionary["RD"]?.arrayValue?.compactMap(\.numberValue) ?? []
+        let inset = rd.count == 4 ? rd : [0, 0, 0, 0]
+        // The shape in the form's space, which is the annotation's /Rect moved to 0 0.
+        let shape = CGRect(x: inset[0] + width / 2, y: inset[3] + width / 2,
+                           width: rect.width - inset[0] - inset[2] - width,
+                           height: rect.height - inset[1] - inset[3] - width)
+        var ops = ContentWriter()
+        var resources = PDFDictionary()
+        ops.line("q")
+        let lineAlpha = lineOpacity ?? annotation.opacity ?? 1, fillAlpha = fillOpacity ?? annotation.opacity ?? 1
+        if lineAlpha < 1 || fillAlpha < 1 {
+            let gs: PDFDictionary = ["Type": .name("ExtGState"), "CA": .number(lineAlpha), "ca": .number(fillAlpha)]
+            resources["ExtGState"] = .dictionary(["GS0": .dictionary(gs)])
+            ops.line("/GS0 gs")
+        }
+        let stroke = width > 0 ? ops.color(annotation.color, stroking: true) : false
+        let fill = ops.color(annotation.interiorColor, stroking: false)
+        if stroke {
+            ops.line(ops.numbers([width]) + " w")
+            if bs?.name("S") == "D" {
+                let dash = bs?["D"]?.arrayValue?.compactMap(\.numberValue) ?? [3]
+                ops.line("[" + ops.numbers(dash) + "] 0 d")
+            }
+        }
+        if shape.width > 0, shape.height > 0, stroke || fill {
+            if subtype == "Square" {
+                ops.line(ops.numbers([shape.minX, shape.minY, shape.width, shape.height]) + " re")
+            } else {
+                ops.ellipse(in: shape)
+            }
+            ops.line(stroke && fill ? "B" : stroke ? "S" : "f")
+        }
+        ops.line("Q")
+        return form(bbox: CGRect(origin: .zero, size: rect.size), content: ops.data, resources: resources, in: document)
+    }
+
+    /// Form XObject `form` of `source` as a one-page PDF whose page is the form's
+    /// bounding box after its /Matrix (12.5.5): the page drawn into an annotation's /Rect
+    /// is the annotation as a reader shows it. For drawing an appearance with Core Graphics.
+    public static func standalonePage(of form: ObjectID, in source: ObjectSource) throws -> Data {
+        guard case .stream(let stream) = source.object(form) else { throw PalimpsestError.badObject(form, "not a form") }
+        let bbox = stream.dictionary["BBox"]?.rectValue ?? .zero
+        let m = stream.dictionary["Matrix"]?.arrayValue?.compactMap(\.numberValue) ?? []
+        let matrix = m.count == 6 ? CGAffineTransform(a: m[0], b: m[1], c: m[2], d: m[3], tx: m[4], ty: m[5]) : .identity
+        let box = bbox.applying(matrix)
+        guard box.width > 0, box.height > 0 else { throw PalimpsestError.badObject(form, "its box is empty") }
+        let page = Document()
+        let importer = ObjectImporter(source: source, target: page)
+        guard let copy = importer.copy(of: form) else { throw PalimpsestError.badObject(form, "not a form") }
+        importer.finish()
+        let content = page.add(.stream(PDFStream(dictionary: [:], data: Data("/F0 Do".utf8))))
+        let root = try page.pageTreeRoot
+        let pageID = page.add(.dictionary(["Type": .name("Page"), "Parent": .reference(root), "MediaBox": .rect(box),
+                                           "Contents": .reference(content),
+                                           "Resources": .dictionary(["XObject": .dictionary(["F0": .reference(copy)])])]))
+        page.set(root, to: .dictionary(["Type": .name("Pages"), "Kids": .array([.reference(pageID)]), "Count": .integer(1)]))
+        return try page.rewrittenData()
+    }
+}
+
+/// Content stream operators (8.2), written with Palimpsest's number syntax.
+struct ContentWriter {
+    private(set) var data = Data()
+
+    mutating func line(_ text: String) {
+        data.append(contentsOf: Array(text.utf8))
+        data.append(0x0A)
+    }
+
+    func numbers(_ values: [Double]) -> String {
+        values.map { String(decoding: Serializer.bytes(of: .number($0)), as: UTF8.self) }.joined(separator: " ")
+    }
+
+    func numbers(_ values: [CGFloat]) -> String { numbers(values.map(Double.init)) }
+
+    /// Sets the colour from an annotation colour array (12.5.2: 1, 3 or 4 components);
+    /// false if there's none (no array, or 0 components: transparent).
+    mutating func color(_ components: [Double]?, stroking: Bool) -> Bool {
+        guard let components else { return false }
+        let op: String
+        switch components.count {
+        case 1: op = stroking ? "G" : "g"
+        case 3: op = stroking ? "RG" : "rg"
+        case 4: op = stroking ? "K" : "k"
+        default: return false
+        }
+        line(numbers(components) + " " + op)
+        return true
+    }
+
+    /// An ellipse from four Bézier curves.
+    mutating func ellipse(in r: CGRect) {
+        let k = 0.5523
+        let (cx, cy, rx, ry) = (r.midX, r.midY, r.width / 2, r.height / 2)
+        line(numbers([cx + rx, cy]) + " m")
+        line(numbers([cx + rx, cy + k * ry, cx + k * rx, cy + ry, cx, cy + ry]) + " c")
+        line(numbers([cx - k * rx, cy + ry, cx - rx, cy + k * ry, cx - rx, cy]) + " c")
+        line(numbers([cx - rx, cy - k * ry, cx - k * rx, cy - ry, cx, cy - ry]) + " c")
+        line(numbers([cx + k * rx, cy - ry, cx + rx, cy - k * ry, cx + rx, cy]) + " c")
+        line("h")
+    }
+}

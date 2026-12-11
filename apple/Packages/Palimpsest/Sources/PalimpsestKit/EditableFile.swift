@@ -1,0 +1,300 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// A file kept and changed by Palimpsest, shown by PDFKit.
+
+import CoreGraphics
+import Foundation
+import Palimpsest
+import PDFKit
+
+/// A PDF file whose objects Palimpsest keeps for as long as it is open, shown by PDFKit.
+///
+/// Annotations of the types it owns (`ownedTypes`) are Palimpsest's: every change to them is
+/// a change to the file's objects (`edit`), undone by putting the objects back (`undo`),
+/// and PDFKit shows them through stand-ins (`StoreAnnotation`) that draw the file's own
+/// appearance streams with Core Graphics. Saving writes the changed objects after the
+/// file's bytes; PDFKit's writer isn't used. Other annotations, and the pages, are
+/// PDFKit's as before.
+public final class EditableFile {
+    /// The file and the changes made since it was opened or saved.
+    public private(set) var document: Document
+    /// What PDFKit shows. Don't save it: its annotations of the owned types are stand-ins.
+    public let pdf: PDFDocument
+    public let ownedTypes: Set<PDFName>
+    /// Called with each page whose stand-ins changed, to redraw it.
+    public var pageChanged: ((PDFPage) -> Void)?
+    /// Gives a stand-in the properties an app reads from PDFKit annotations, beyond those
+    /// `StoreAnnotation.showProperties` gives it; called after every change to it.
+    private let mirror: ((StoreAnnotation, PDFDictionary) -> Void)?
+
+    private var standIns: [Int: StoreAnnotation] = [:]
+    /// Annotations of the owned types that PDFKit holds (made through PDFKit on a page the
+    /// file didn't have yet, then saved): PDFKit's, as other types are.
+    private var foreign: Set<Int> = []
+    /// PDFKit's pages and the file's: by identity, so the pairs hold when the app moves,
+    /// removes or inserts PDFKit's pages (an inserted page is no page of the file's until
+    /// a save).
+    private var pageIDs: [ObjectIdentifier: (page: PDFPage, id: ObjectID)] = [:]
+
+    public init(data: Data, ownedTypes: Set<PDFName> = ["Square", "Circle"],
+                mirror: ((StoreAnnotation, PDFDictionary) -> Void)? = nil) throws {
+        self.mirror = mirror
+        document = try Document(data: data)
+        if document.isEncrypted { throw PalimpsestError.encrypted }
+        if let file = document.file, file.wasRepaired { throw PalimpsestError.damaged(file.warnings.first ?? "its cross-reference is damaged") }
+        guard let pdf = PDFDocument(data: data) else { throw PalimpsestError.badObject(ObjectID(0), "PDFKit can't read the file") }
+        guard pdf.pageCount == (try document.pageCount) else { throw PalimpsestError.refused("PDFKit reads another number of pages") }
+        self.pdf = pdf
+        self.ownedTypes = ownedTypes
+        try pairPages()
+        for index in 0..<pdf.pageCount {
+            guard let pdfPage = pdf.page(at: index) else { continue }
+            // PDFKit lists a page's annotations in /Annots order.
+            let owned = try ownedIDs(on: document.page(at: index))
+            let theirs = pdfPage.annotations.filter { $0.type.map { ownedTypes.contains(PDFName($0)) } ?? false }
+            guard theirs.count == owned.count else {
+                throw PalimpsestError.refused("PDFKit reads \(theirs.count) owned annotations on page \(index + 1), the file has \(owned.count)")
+            }
+            for annotation in theirs { pdfPage.removeAnnotation(annotation) }
+            try sync(pdfPage)
+        }
+    }
+
+    /// Makes a change to the file's objects (`body` gets the document), shows it, and
+    /// returns it for undo. A change that throws leaves the file as it was.
+    @discardableResult
+    public func edit(_ body: (Document) throws -> Void) throws -> Document.Change {
+        let change = try document.recordingChange { try body(document) }
+        refresh(change)
+        return change
+    }
+
+    public func undo(_ change: Document.Change) {
+        document.undo(change)
+        refresh(change)
+    }
+
+    public func redo(_ change: Document.Change) {
+        document.redo(change)
+        refresh(change)
+    }
+
+    /// The file with the changes added as an incremental update (the file as it is if
+    /// nothing changed). Changes made before can still be undone: they are kept by object
+    /// number, which updates keep.
+    public func save() throws -> Data {
+        let data = try document.savedData()
+        try didSave(data)
+        return data
+    }
+
+    /// The file was saved as `data`, this document's changes included (by `FileBridge`,
+    /// say): later changes build on it.
+    public func didSave(_ data: Data) throws {
+        document = try Document(data: data)
+        try pairPages()
+        foreign = []
+        for (_, pageID) in pageIDs.values {
+            for id in try ownedIDs(on: Page(document: document, id: pageID)) where standIns[id.number] == nil {
+                foreign.insert(id.number)
+            }
+        }
+    }
+
+    /// Whether annotation `id` is shown by a stand-in (and so is the store's).
+    public func isStandIn(_ id: ObjectID) -> Bool { standIns[id.number] != nil }
+
+    /// Pairs PDFKit's pages with the file's, by index: when the file is read, or saved
+    /// from what PDFKit shows.
+    private func pairPages() throws {
+        let ids = try document.pageIDs
+        guard ids.count == pdf.pageCount else { throw PalimpsestError.refused("PDFKit shows another number of pages") }
+        pageIDs = [:]
+        for (index, id) in ids.enumerated() {
+            if let page = pdf.page(at: index) { pageIDs[ObjectIdentifier(page)] = (page, id) }
+        }
+    }
+
+    /// The file's page that PDFKit's `page` shows; nil for a page added since the file was
+    /// read or saved.
+    public func pageID(of page: PDFPage) -> ObjectID? {
+        pageIDs[ObjectIdentifier(page)].flatMap { $0.page === page ? $0.id : nil }
+    }
+
+    /// Whether `type` (a subtype, as PDFKit's `type` gives it) is Palimpsest's.
+    public func owns(type: String?) -> Bool {
+        guard let type else { return false }
+        return ownedTypes.contains(PDFName(type.hasPrefix("/") ? String(type.dropFirst()) : type))
+    }
+
+    /// Shows the stand-in as the file has it again, dropping what was done to its PDFKit
+    /// properties (an edit that couldn't be made a change).
+    public func revert(_ standIn: StoreAnnotation) {
+        guard let dictionary = document.object(standIn.objectID).dictionaryValue else { return }
+        standIn.show(drawing(for: standIn.objectID, dictionary: dictionary))
+        standIn.showProperties(dictionary, in: document)
+        mirror?(standIn, dictionary)
+        if let page = standIn.page { pageChanged?(page) }
+    }
+
+    /// The stand-in showing annotation `id`.
+    public func standIn(for id: ObjectID) -> StoreAnnotation? { standIns[id.number] }
+
+    // MARK: Stand-ins
+
+    private func ownedIDs(on page: Page) throws -> [ObjectID] {
+        try page.annotationIDs.filter { id in
+            guard !foreign.contains(id.number), let subtype = document.object(id).dictionaryValue?.name("Subtype") else { return false }
+            return ownedTypes.contains(subtype)
+        }
+    }
+
+    private func refresh(_ change: Document.Change) {
+        let numbers = change.objectNumbers
+        for (page, pageID) in pageIDs.values {
+            let shown = page.annotations.compactMap { $0 as? StoreAnnotation }
+            let owned = (try? ownedIDs(on: Page(document: document, id: pageID))) ?? []
+            guard numbers.contains(pageID.number) || owned.contains(where: { numbers.contains($0.number) })
+                    || shown.contains(where: { numbers.contains($0.objectID.number) }) else { continue }
+            try? sync(page, changed: numbers)
+            pageChanged?(page)
+        }
+    }
+
+    /// Makes the page's stand-ins the owned annotations its /Annots lists, and draws again
+    /// those whose objects are among `changed` (all when nil).
+    private func sync(_ pdfPage: PDFPage, changed: Set<Int>? = nil) throws {
+        guard let pageID = pageID(of: pdfPage) else { return }
+        let owned = try ownedIDs(on: Page(document: document, id: pageID))
+        let numbers = Set(owned.map(\.number))
+        for shown in pdfPage.annotations.compactMap({ $0 as? StoreAnnotation }) where !numbers.contains(shown.objectID.number) {
+            pdfPage.removeAnnotation(shown)
+            standIns[shown.objectID.number] = nil
+        }
+        for id in owned {
+            let dictionary = document.object(id).dictionaryValue ?? [:]
+            let rect = dictionary["Rect"]?.rectValue?.standardized ?? .zero
+            if let standIn = standIns[id.number], standIn.page === pdfPage {
+                if let changed, !changed.contains(id.number), !(standIn.formNumber.map(changed.contains) ?? false) { continue }
+                standIn.show(drawing(for: id, dictionary: dictionary))
+                standIn.showProperties(dictionary, in: document)
+                mirror?(standIn, dictionary)
+            } else {
+                let standIn = StoreAnnotation(id: id, subtype: dictionary.name("Subtype") ?? "Square", rect: rect)
+                standIn.show(drawing(for: id, dictionary: dictionary))
+                standIn.showProperties(dictionary, in: document)
+                mirror?(standIn, dictionary)
+                standIns[id.number] = standIn
+                pdfPage.addAnnotation(standIn)
+            }
+        }
+    }
+
+    /// What a stand-in draws for annotation `id`: its normal appearance, or, if it has
+    /// none, one drawn from its keys (not added to the file).
+    private func drawing(for id: ObjectID, dictionary: PDFDictionary) -> StoreAnnotation.Drawing {
+        let flags = AnnotationFlags(rawValue: dictionary.integer("F") ?? 0)
+        let rect = dictionary["Rect"]?.rectValue?.standardized ?? .zero
+        var form: ObjectID?
+        var data: Data?
+        if let n = dictionary["AP"]?.dictionaryValue?["N"] {
+            var appearance = n
+            if case .dictionary(let states) = document.resolve(n) {
+                appearance = dictionary.name("AS").flatMap { states[$0] } ?? .null
+            }
+            if case .reference(let ref) = appearance {
+                form = ref
+                data = try? Appearance.standalonePage(of: ref, in: document)
+            }
+        } else {
+            let scratch = Document()
+            if let drawn = try? Appearance.drawShape(Annotation(id: id, dictionary: dictionary), in: scratch) {
+                data = try? Appearance.standalonePage(of: drawn, in: scratch)
+            }
+        }
+        let page = data.flatMap { CGDataProvider(data: $0 as CFData) }.flatMap { CGPDFDocument($0)?.page(at: 1) }
+        return .init(rect: rect, page: flags.contains(.hidden) || flags.contains(.noView) ? nil : page, formNumber: form?.number)
+    }
+}
+
+/// What PDFKit shows for an annotation Palimpsest owns: its appearance as the file has it,
+/// drawn into its /Rect (12.5.5). Change it through `EditableFile.edit`, not its properties.
+public final class StoreAnnotation: PDFAnnotation {
+    public let objectID: ObjectID
+
+    /// What it draws, made from the file when it changes: PDFKit draws on other threads,
+    /// and a stand-in never reads the file while drawing.
+    struct Drawing {
+        let rect: CGRect
+        let page: CGPDFPage?
+        let formNumber: Int?
+    }
+
+    private let lock = NSLock()
+    private var drawing: Drawing?
+
+    init(id: ObjectID, subtype: PDFName, rect: CGRect) {
+        objectID = id
+        super.init(bounds: rect, forType: PDFAnnotationSubtype(rawValue: "/" + subtype.string), withProperties: nil)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func show(_ drawing: Drawing) {
+        lock.lock(); defer { lock.unlock() }
+        self.drawing = drawing
+    }
+
+    var formNumber: Int? {
+        lock.lock(); defer { lock.unlock() }
+        return drawing?.formNumber
+    }
+
+    /// Gives it the PDFKit properties the dictionary describes: bounds, colours (the
+    /// line's with /CA as its alpha), border, contents and author. They are what an app
+    /// reads; changing them changes nothing in the file.
+    func showProperties(_ d: PDFDictionary, in document: Document) {
+        let rect = d["Rect"]?.rectValue?.standardized ?? .zero
+        if bounds != rect { bounds = rect }
+        let alpha = CGFloat(d.number("CA") ?? 1)
+        color = Self.color(d["C"]?.arrayValue?.compactMap(\.numberValue))?.withAlphaComponent(alpha) ?? .clear
+        interiorColor = Self.color(d["IC"]?.arrayValue?.compactMap(\.numberValue))
+        let bs = d["BS"].flatMap { document.resolve($0).dictionaryValue }
+        let border = PDFBorder()
+        border.lineWidth = CGFloat(bs?.number("W") ?? d["Border"]?.arrayValue?.dropFirst(2).first?.numberValue ?? 1)
+        if bs?.name("S") == "D" {
+            border.style = .dashed
+            border.dashPattern = (bs?["D"]?.arrayValue?.compactMap(\.numberValue) ?? [3]).map { NSNumber(value: $0) }
+        }
+        self.border = border
+        contents = d["Contents"].flatMap { document.resolve($0).textValue }
+        userName = d["T"].flatMap { document.resolve($0).textValue }
+    }
+
+    /// An annotation colour (12.5.2: gray, RGB or CMYK components).
+    static func color(_ c: [Double]?) -> KitColor? {
+        guard let c else { return nil }
+        switch c.count {
+        case 1: return KitColor(red: c[0], green: c[0], blue: c[0], alpha: 1)
+        case 3: return KitColor(red: c[0], green: c[1], blue: c[2], alpha: 1)
+        case 4: return KitColor(red: (1 - c[0]) * (1 - c[3]), green: (1 - c[1]) * (1 - c[3]), blue: (1 - c[2]) * (1 - c[3]), alpha: 1)
+        default: return nil
+        }
+    }
+
+    public override func draw(with box: PDFDisplayBox, in context: CGContext) {
+        lock.lock()
+        let drawing = self.drawing
+        lock.unlock()
+        // Its bounds, which follow a drag before the drag is made a change.
+        let rect = bounds.standardized
+        guard let drawing, let page = drawing.page, rect.width > 0, rect.height > 0 else { return }
+        let box = page.getBoxRect(.mediaBox)
+        context.saveGState()
+        context.translateBy(x: rect.minX, y: rect.minY)
+        context.scaleBy(x: rect.width / box.width, y: rect.height / box.height)
+        context.translateBy(x: -box.minX, y: -box.minY)
+        context.drawPDFPage(page)
+        context.restoreGState()
+    }
+}

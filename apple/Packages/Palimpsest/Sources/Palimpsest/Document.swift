@@ -54,9 +54,8 @@ public final class Document: ObjectSource {
     private(set) var nextNumber: Int
     private var pageCache: [ObjectID]?
 
-    public init(file: PDFFile) {
-        self.file = file
-        nextNumber = max(1, file.size)
+    public convenience init(file: PDFFile) {
+        self.init(file: Optional(file))
     }
 
     public convenience init(data: Data) throws {
@@ -109,6 +108,7 @@ public final class Document: ObjectSource {
 
     /// Replaces object `id`'s value.
     public func set(_ id: ObjectID, to object: PDFObject) {
+        record(id.number)
         freed[id.number] = nil
         changed[id.number] = (changed[id.number]?.generation ?? file?.generation(of: id.number) ?? id.generation, object)
         pageCache = nil
@@ -120,6 +120,7 @@ public final class Document: ObjectSource {
     public func add(_ object: PDFObject) -> ObjectID {
         let id = ObjectID(nextNumber, 0)
         nextNumber += 1
+        record(id.number)
         changed[id.number] = (0, object)
         pageCache = nil
         return id
@@ -128,10 +129,123 @@ public final class Document: ObjectSource {
     /// Deletes object `id`: it becomes a free entry, with its generation raised by one.
     /// An object added here and never written is simply dropped.
     public func free(_ id: ObjectID) {
+        record(id.number)
         let wasInFile = file?.entry(id.number).map { if case .free = $0 { return false } else { return true } } ?? false
         changed[id.number] = nil
         if wasInFile { freed[id.number] = file?.generation(of: id.number) ?? 0 }
         pageCache = nil
+    }
+
+    /// Another document with the same file and the same changes, to change apart.
+    public func copy() -> Document {
+        let other = file.map(Document.init(file:)) ?? Document(file: nil)
+        other.changed = changed
+        other.freed = freed
+        other.trailerChanges = trailerChanges
+        other.nextNumber = nextNumber
+        return other
+    }
+
+    private init(file: PDFFile?) {
+        self.file = file
+        nextNumber = max(1, file?.size ?? 1)
+    }
+
+    // MARK: Undo (a journal of changes)
+
+    /// What one edit did to a document's objects: each object it touched as it was before
+    /// and after. Undoing puts the objects back as they were; it doesn't depend on the
+    /// document, so a change made before a save can be undone in the document read from the
+    /// saved file (object numbers are kept by updates).
+    public struct Change {
+        enum State { case absent, object(generation: Int, PDFObject) }
+        var before: [Int: State] = [:]
+        var after: [Int: State] = [:]
+        var trailerBefore: [PDFName: PDFObject] = [:]
+        var trailerAfter: [PDFName: PDFObject] = [:]
+
+        /// The numbers of the objects it changed.
+        public var objectNumbers: Set<Int> { Set(before.keys) }
+        public var isEmpty: Bool { before.isEmpty && trailerBefore == trailerAfter }
+    }
+
+    private var recording: Change?
+
+    /// Runs `body`, which changes the document, and returns what it changed. Changes
+    /// can't be recorded inside one another.
+    @discardableResult
+    public func recordingChange(_ body: () throws -> Void) rethrows -> Change {
+        precondition(recording == nil, "changes are recorded one at a time")
+        recording = Change(trailerBefore: trailerChanges)
+        defer { recording = nil }
+        do { try body() } catch {
+            // Put back what the failed edit did, so an edit is all or nothing.
+            let partial = finishRecording()
+            undo(partial)
+            throw error
+        }
+        return finishRecording()
+    }
+
+    private func finishRecording() -> Change {
+        guard var change = recording else { return Change() }
+        recording = nil
+        for number in change.before.keys { change.after[number] = state(of: number) }
+        change.trailerAfter = trailerChanges
+        // An object set to what it was isn't a change.
+        for number in change.before.keys where Self.same(change.before[number]!, change.after[number]!) {
+            change.before[number] = nil
+            change.after[number] = nil
+        }
+        return change
+    }
+
+    /// Puts the objects `change` touched back as they were before it.
+    public func undo(_ change: Change) { apply(change.before, trailer: change.trailerBefore) }
+
+    /// Makes `change` again, after it was undone.
+    public func redo(_ change: Change) { apply(change.after, trailer: change.trailerAfter) }
+
+    private func apply(_ states: [Int: Change.State], trailer: [PDFName: PDFObject]) {
+        for (number, state) in states {
+            record(number)
+            switch state {
+            case .absent:
+                free(ObjectID(number, generation(of: number)))
+            case .object(let generation, let value):
+                freed[number] = nil
+                // Back as the file has it: nothing to write.
+                if let file, file.generation(of: number) == generation, file.entry(number).map({ if case .free = $0 { return false } else { return true } }) == true,
+                   Serializer.bytes(of: file.object(number: number)) == Serializer.bytes(of: value) {
+                    changed[number] = nil
+                    continue
+                }
+                // With the generation it had: the references to it name that one, even if a
+                // save in between wrote it as free (when it would be reused with the next).
+                changed[number] = (generation, value)
+                nextNumber = max(nextNumber, number + 1)
+            }
+        }
+        trailerChanges = trailer
+        pageCache = nil
+    }
+
+    private func record(_ number: Int) {
+        guard recording != nil, recording!.before[number] == nil else { return }
+        recording!.before[number] = state(of: number)
+    }
+
+    private func state(of number: Int) -> Change.State {
+        let id = reference(to: number)
+        return exists(id) ? .object(generation: id.generation, object(id)) : .absent
+    }
+
+    private static func same(_ a: Change.State, _ b: Change.State) -> Bool {
+        switch (a, b) {
+        case (.absent, .absent): return true
+        case let (.object(g1, v1), .object(g2, v2)): return g1 == g2 && Serializer.bytes(of: v1) == Serializer.bytes(of: v2)
+        default: return false
+        }
     }
 
     /// Whether anything was changed.

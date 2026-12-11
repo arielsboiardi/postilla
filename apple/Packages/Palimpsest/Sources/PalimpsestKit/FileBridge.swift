@@ -58,6 +58,9 @@ public final class FileBridge {
     }
 
     public let options: Options
+    /// The file Palimpsest keeps, when the app edits some annotations there: their
+    /// stand-ins are left to it, and updates are built on its document.
+    public let store: EditableFile?
     /// The file's bytes, as read or last saved.
     public private(set) var data: Data
     /// PDFKit's pages and annotations read from the file, with their objects. The PDFKit
@@ -96,9 +99,13 @@ public final class FileBridge {
 
     /// Matches `document` (PDFKit's, just opened from `data`) to the file. Throws when it
     /// can't be matched object for object.
-    public init(data: Data, document: PDFDocument, options: Options = Options()) throws {
+    ///
+    /// With a `store` (whose `pdf` is `document`), the store's annotations are its own:
+    /// the bridge takes the rest from PDFKit, and adds both in one update.
+    public init(data: Data, document: PDFDocument, options: Options = Options(), store: EditableFile? = nil) throws {
         self.data = data
         self.options = options
+        self.store = store
         try match(document)
     }
 
@@ -107,7 +114,8 @@ public final class FileBridge {
     struct Plan {
         struct Page {
             var id: ObjectID?
-            var annotations: [(type: String?, correspondence: AnnotationCorrespondence)]
+            /// `owned`: a stand-in of the store's.
+            var annotations: [(type: String?, correspondence: AnnotationCorrespondence, owned: Bool)]
         }
         var pages: [Page]
     }
@@ -141,12 +149,14 @@ public final class FileBridge {
             return Plan.Page(
                 id: known?.page === page ? known?.id : nil,
                 annotations: (page?.annotations ?? []).map { annotation in
+                    // The store's: kept as the store has it.
+                    if let standIn = annotation as? StoreAnnotation { return (annotation.type, .unchanged(standIn.objectID), true) }
                     guard let original = annotations[ObjectIdentifier(annotation)], original.annotation === annotation else {
-                        return (annotation.type, .new)
+                        return (annotation.type, .new, false)
                     }
                     let isChanged = changed.contains(ObjectIdentifier(annotation))
                         || Self.fieldName(of: annotation).map(changedFields.contains) == true
-                    return (annotation.type, isChanged ? .changed(original.id) : .unchanged(original.id))
+                    return (annotation.type, isChanged ? .changed(original.id) : .unchanged(original.id), false)
                 })
         })
     }
@@ -155,7 +165,7 @@ public final class FileBridge {
     /// added as an incremental update; the file as it is when nothing changed.
     func savedData(plan: Plan, copy: Data) throws -> Data {
         let edited = try Palimpsest.Document(data: copy)
-        let document = try Palimpsest.Document(data: data)
+        let document = try store?.document.copy() ?? Palimpsest.Document(data: data)
         try document.adoptEdits(from: edited, pages: Self.correspondences(plan, copy: edited, original: document))
         guard document.hasChanges else { return data }
         document.setModificationDate(Date())
@@ -188,6 +198,8 @@ public final class FileBridge {
                     let correspondence = planned.annotations[plannedIndex].correspondence
                     switch correspondence {
                     case .unchanged(let id), .changed(let id):
+                        // A stand-in is written by PDFKit with names of its own.
+                        if planned.annotations[plannedIndex].owned { break }
                         // The copy's annotation must be the one planned: same name, if both
                         // have one.
                         if let theirs = copy.object(ids[position]).dictionaryValue?["NM"].flatMap({ copy.resolve($0).textValue }),
@@ -271,13 +283,14 @@ public final class FileBridge {
     /// on it. Throws when it can't be matched, and the bridge is not to be used again.
     public func didSave(_ saved: Data, document: PDFDocument) throws {
         data = saved
+        try store?.didSave(saved)
         try match(document)
     }
 
     private func match(_ pdf: PDFDocument) throws {
         pages = [:]
         annotations = [:]
-        let file = try Palimpsest.Document(data: data)
+        let file = try store?.document ?? Palimpsest.Document(data: data)
         if file.isEncrypted { throw Unmatched.encrypted }
         let ids = try file.pageIDs
         guard ids.count == pdf.pageCount else { throw Unmatched.pageCount(file: ids.count, pdfKit: pdf.pageCount) }
@@ -288,14 +301,16 @@ public final class FileBridge {
                   (page.rotation % 360 + 360) % 360 == (try filePage.rotation % 360 + 360) % 360 else {
                 throw Unmatched.page(index)
             }
-            let annotationIDs = try filePage.annotationIDs
-            let listed = page.annotations
-            pages[ObjectIdentifier(page)] = (page, id, listed.count)
+            let allIDs = try filePage.annotationIDs
+            pages[ObjectIdentifier(page)] = (page, id, page.annotations.count)
+            // The store's annotations are paired by the store.
+            let annotationIDs = allIDs.filter { store?.isStandIn($0) != true }
+            let listed = page.annotations.filter { !($0 is StoreAnnotation) }
             // Every entry of /Annots must be a reference PDFKit lists, in order; but for
             // popups of notes on the page (PDFKit doesn't list a popup it wrote itself for
             // a note made in this session).
             let entries = file.value("Annots", in: try filePage.dictionary)?.arrayValue?.count ?? 0
-            guard entries == annotationIDs.count else { throw Unmatched.annotations(page: index) }
+            guard entries == allIDs.count else { throw Unmatched.annotations(page: index) }
             let types = annotationIDs.map { file.object($0).dictionaryValue?.name("Subtype")?.string }
             guard let pairs = Self.align(types, listed.map(\.type)) else { throw Unmatched.annotations(page: index) }
             for (position, listedIndex) in pairs {
@@ -318,7 +333,7 @@ public final class FileBridge {
                 } else if let position {
                     // A popup in the file PDFKit doesn't list: it must belong to a note here.
                     guard let parent = file.object(annotationIDs[position]).dictionaryValue?.reference("Parent"),
-                          annotationIDs.contains(where: { $0.number == parent.number }) else {
+                          allIDs.contains(where: { $0.number == parent.number }) else {
                         throw Unmatched.annotations(page: index)
                     }
                 }
@@ -377,7 +392,7 @@ public final class FileBridge {
                let copyPairs = Self.align(other.map(\.type), shown.map(\.type)) {
                 for case let (c?, s?) in copyPairs { inCopy[s] = other[c] }
             }
-            for case let (r?, s?) in pairs {
+            for case let (r?, s?) in pairs where !(shown[s] is StoreAnnotation) {
                 var screen = Self.fingerprint(shown[s], comparable: true)
                 var file = Self.fingerprint(read[r], comparable: true)
                 var copied = inCopy[s].map { Self.fingerprint($0, comparable: true) }
