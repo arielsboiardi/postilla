@@ -139,6 +139,13 @@ enum PDFComparison {
     private static func difference(_ a: CGPDFObjectRef, _ b: CGPDFObjectRef, at path: String,
                                    seen: inout Set<String>) -> String? {
         let type = CGPDFObjectGetType(a)
+        // A number written as an integer in one and a real in the other (0 and 0.0).
+        let numbers: Set<CGPDFObjectType> = [.integer, .real]
+        if type != CGPDFObjectGetType(b), numbers.contains(type), numbers.contains(CGPDFObjectGetType(b)) {
+            var x: CGPDFReal = 0, y: CGPDFReal = 0
+            CGPDFObjectGetValue(a, .real, &x); CGPDFObjectGetValue(b, .real, &y)
+            return abs(x - y) <= 1e-6 * max(1, abs(x)) ? nil : "\(path): \(x) and \(y)"
+        }
         guard type == CGPDFObjectGetType(b) else { return "\(path): types differ" }
         switch type {
         case .boolean:
@@ -152,7 +159,9 @@ enum PDFComparison {
         case .real:
             var x: CGPDFReal = 0, y: CGPDFReal = 0
             CGPDFObjectGetValue(a, .real, &x); CGPDFObjectGetValue(b, .real, &y)
-            return x == y ? nil : "\(path): \(x) and \(y)"
+            // PDFKit writes some numbers again with more digits (272.12600000000003 for
+            // 272.126): the same number to a reader.
+            return abs(x - y) <= 1e-6 * max(1, abs(x)) ? nil : "\(path): \(x) and \(y)"
         case .name:
             var x: UnsafePointer<CChar>?, y: UnsafePointer<CChar>?
             CGPDFObjectGetValue(a, .name, &x); CGPDFObjectGetValue(b, .name, &y)

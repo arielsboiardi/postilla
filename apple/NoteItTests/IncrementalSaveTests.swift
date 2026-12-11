@@ -41,6 +41,7 @@ final class IncrementalSaveTests: XCTestCase {
             draw()
             let saved = try XCTUnwrap(bridge.save(pdf))
             XCTAssertEqual(bridge.unrecordedChanges, [], "changes no edit recorded", file: file, line: line)
+            XCTAssertEqual(saved.problems, [], "\(name): what a save shouldn't do", file: file, line: line)
             try SaveIntegrityTests.write(saved.data, as: name)
             try bridge.didSave(saved.data, document: pdf)
             return saved
@@ -91,6 +92,7 @@ final class IncrementalSaveTests: XCTestCase {
 
         let saved = try session.save(as: "readme-example edited as update.pdf")
         XCTAssertTrue(saved.incremental, saved.whyWhole ?? "")
+        XCTAssertEqual(saved.problems, [])
         try assertUpdate(saved.data, of: session.original)
 
         let back = try Palimpsest.Document(data: saved.data)
@@ -118,7 +120,9 @@ final class IncrementalSaveTests: XCTestCase {
         session.editor.addArea(CGRect(x: 100, y: 100, width: 120, height: 60), on: page)
         let second = try session.save(as: "readme-example saved twice as update.pdf")
         XCTAssertTrue(first.incremental, first.whyWhole ?? "")
+        XCTAssertEqual(first.problems, [])
         XCTAssertTrue(second.incremental, second.whyWhole ?? "")
+        XCTAssertEqual(second.problems, [])
         try assertUpdate(first.data, of: session.original)
         try assertUpdate(second.data, of: first.data)
         func updates(_ data: Data) -> Int { data.ranges(of: Data("%%EOF".utf8)).count }
@@ -144,7 +148,9 @@ final class IncrementalSaveTests: XCTestCase {
         session.editor.add([highlight(520)], actionName: "Highlight")
         let second = try session.save(as: "readme-example more highlights as update.pdf")
         XCTAssertTrue(first.incremental, first.whyWhole ?? "")
+        XCTAssertEqual(first.problems, [])
         XCTAssertTrue(second.incremental, second.whyWhole ?? "")
+        XCTAssertEqual(second.problems, [])
         XCTAssertLessThanOrEqual(try Self.profiles(in: second.data), profilesBefore + 1)
 
         // And the new ones say which page they're on, with a name and a creation date.
@@ -180,6 +186,7 @@ final class IncrementalSaveTests: XCTestCase {
         session.editor.pressButton(try Self.widget("agree", 0, in: session.pdf))
         let saved = try session.save(as: "buttons filled as update.pdf")
         XCTAssertTrue(saved.incremental, saved.whyWhole ?? "")
+        XCTAssertEqual(saved.problems, [])
         try assertUpdate(saved.data, of: session.original)
         try ButtonAppearancesTests.check(saved.data, chosen: "B")
         // The drawings are the file's own, not copies.
@@ -191,6 +198,7 @@ final class IncrementalSaveTests: XCTestCase {
         session.editor.pressButton(try Self.widget("size", 2, in: session.pdf))   // C
         let again = try session.save(as: "buttons filled twice as update.pdf")
         XCTAssertTrue(again.incremental, again.whyWhole ?? "")
+        XCTAssertEqual(again.problems, [])
         try assertUpdate(again.data, of: saved.data)
         try ButtonAppearancesTests.check(again.data, chosen: "C")
     }
@@ -208,6 +216,7 @@ final class IncrementalSaveTests: XCTestCase {
         XCTAssertNotNil(session.editor.insertBlankPage(at: 1))
         let saved = try session.save(as: "export-rotated pages edited as update.pdf")
         XCTAssertTrue(saved.incremental, saved.whyWhole ?? "")
+        XCTAssertEqual(saved.problems, [])
         try assertUpdate(saved.data, of: session.original)
 
         let back = try Palimpsest.Document(data: saved.data)
@@ -229,6 +238,7 @@ final class IncrementalSaveTests: XCTestCase {
         XCTAssertEqual(range, 1..<3)
         let saved = try session.save(as: "readme-example with pages added as update.pdf")
         XCTAssertTrue(saved.incremental, saved.whyWhole ?? "")
+        XCTAssertEqual(saved.problems, [])
         try assertUpdate(saved.data, of: session.original)
         let reopened = try XCTUnwrap(PDFDocument(data: saved.data))
         XCTAssertEqual(reopened.pageCount, 3)
@@ -260,6 +270,7 @@ final class IncrementalSaveTests: XCTestCase {
         undo.redo()
         let redone = try session.save(as: "readme-example edited, undone and redone.pdf")
         XCTAssertTrue(redone.incremental, redone.whyWhole ?? "")
+        XCTAssertEqual(redone.problems, [])
         try assertUpdate(redone.data, of: session.original)
     }
 
@@ -271,6 +282,38 @@ final class IncrementalSaveTests: XCTestCase {
         }
         let saved = try session.save(as: "links read as update.pdf")
         XCTAssertEqual(saved.data, session.original)
+    }
+
+    /// Links aren't taken for edits when pages move and their actions are read: PDFKit
+    /// gives a link to a named destination (/A /GoTo /D with a name, as LaTeX writes) a
+    /// page reference as /Dest and in /A, which a link may not have both of (12.5.6.5).
+    /// NoteIt never edits links, so they stay as the file has them.
+    func testLinksStayAsTheFileHasThemWhenPagesMove() throws {
+        // Palimpsest's fixture: links with /A /GoTo to a name.
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Packages/Palimpsest/Tests/PalimpsestTests/Fixtures/links.pdf")
+        let session = try Session(data: Data(contentsOf: fixture))
+        let before = try Palimpsest.Document(data: session.original)
+        var links: [Int: PDFObject] = [:]
+        for index in 0..<before.file!.size {
+            let id = ObjectID(index, 0)
+            if before.object(id).dictionaryValue?.name("Subtype") == "Link" { links[index] = before.object(id) }
+        }
+        XCTAssertFalse(links.isEmpty)
+        session.editor.movePages([2], to: 0)
+        LinkTargetsTests.use(session.pdf)
+        let page = try XCTUnwrap(session.pdf.page(at: 1))
+        session.editor.addNote(at: CGPoint(x: 50, y: 50), on: page)
+        let saved = try session.save(as: "links pages moved as update.pdf")
+        XCTAssertTrue(saved.incremental, saved.whyWhole ?? "")
+        XCTAssertEqual(saved.problems, [])
+        try assertUpdate(saved.data, of: session.original)
+        let back = try Palimpsest.Document(data: saved.data)
+        for (number, original) in links {
+            let link = back.object(ObjectID(number, 0))
+            XCTAssertEqual(link, original, "link \(number) was rewritten")
+            if let d = link.dictionaryValue { XCTAssertFalse(d["A"] != nil && d["Dest"] != nil, "link \(number) has /A and /Dest") }
+        }
     }
 
     /// Ink strokes changed in place are saved: by the edit that changes them, and, should
@@ -300,6 +343,7 @@ final class IncrementalSaveTests: XCTestCase {
         replaceStroke(25)
         let third = try XCTUnwrap(session.bridge.save(session.pdf))
         XCTAssertTrue(third.incremental, third.whyWhole ?? "")
+        XCTAssertEqual(third.problems, [])
         XCTAssertNotEqual(try strokes(third.data), try strokes(second.data))
         XCTAssertEqual(session.bridge.unrecordedChanges.count, 1)
         XCTAssertTrue(session.bridge.unrecordedChanges.first?.hasPrefix("Ink") == true)

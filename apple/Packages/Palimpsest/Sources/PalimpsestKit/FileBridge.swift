@@ -124,17 +124,30 @@ public final class FileBridge {
     /// `EditStamp`), and anything else PDFKit now holds differently (but for
     /// `Options.ignoredChanges`). Widgets of a field count as
     /// changed together (choosing a radio button turns its siblings off).
-    func plan(for document: PDFDocument) -> Plan {
+    func plan(for document: PDFDocument, reporting: Bool = true) -> Plan {
         var changed = Set<ObjectIdentifier>()
         var changedFields = Set<String>()
+        // Annotations the app marked edited: a note's popup changes with it (PDFKit gives
+        // it the note's colour).
+        var edited = Set<ObjectIdentifier>()
+        for index in 0..<document.pageCount {
+            for annotation in document.page(at: index)?.annotations ?? [] {
+                if let known = annotations[ObjectIdentifier(annotation)], annotation.editVersion != known.version {
+                    edited.insert(ObjectIdentifier(annotation))
+                }
+            }
+        }
         for index in 0..<document.pageCount {
             for annotation in document.page(at: index)?.annotations ?? [] {
                 guard let known = annotations[ObjectIdentifier(annotation)], known.annotation === annotation else { continue }
-                let edited = annotation.editVersion != known.version
+                let isEdited = edited.contains(ObjectIdentifier(annotation))
+                // /P is where the annotation is, which PDFKit sets when it's put (back) on
+                // its page: not an edit.
                 let differing = Self.differences(known.fingerprint, Self.fingerprint(annotation))
-                    .filter { !options.ignoredChanges(annotation).contains($0) }
-                guard edited || !differing.isEmpty else { continue }
-                if !edited {
+                    .filter { $0 != "/P" && !options.ignoredChanges(annotation).contains($0) }
+                guard isEdited || !differing.isEmpty else { continue }
+                let parentEdited = (annotation.value(forAnnotationKey: .parent) as? PDFAnnotation).map { edited.contains(ObjectIdentifier($0)) } ?? false
+                if !isEdited, !parentEdited, reporting {
                     let note = "\(annotation.type ?? "?") \(known.id.number): \(differing.joined(separator: " "))"
                     unrecordedChanges.append(note)
                     Self.log.notice("A change no edit recorded: \(note, privacy: .public)")
@@ -163,10 +176,8 @@ public final class FileBridge {
 
     /// The file with `plan`'s changes, taken from `copy` (PDFKit's save of the document),
     /// added as an incremental update; the file as it is when nothing changed.
-    func savedData(plan: Plan, copy: Data) throws -> Data {
-        let edited = try Palimpsest.Document(data: copy)
-        let document = try store?.document.copy() ?? Palimpsest.Document(data: data)
-        try document.adoptEdits(from: edited, pages: Self.correspondences(plan, copy: edited, original: document))
+    func savedData(plan: Plan, copy: Data, of pdf: PDFDocument) throws -> Data {
+        let document = try edited(plan: plan, copy: copy, of: pdf)
         guard document.hasChanges else { return data }
         document.setModificationDate(Date())
         do {
@@ -174,6 +185,74 @@ public final class FileBridge {
         } catch PalimpsestError.damaged {
             throw Unmatched.damaged
         }
+    }
+
+    /// The file with `plan`'s changes taken from `copy`, not yet written.
+    private func edited(plan: Plan, copy: Data, of pdf: PDFDocument) throws -> Palimpsest.Document {
+        let edited = try Palimpsest.Document(data: copy)
+        let document = try store?.document.copy() ?? Palimpsest.Document(data: data)
+        try document.adoptEdits(from: edited, pages: Self.correspondences(plan, copy: edited, original: document))
+        try Self.writeTextBoxFonts(of: pdf, plan: plan, into: document)
+        return document
+    }
+
+    /// What saving `document` would write, as a Palimpsest document, without saving: to
+    /// take pages from (a new file of some of them, say) with the store's annotations as
+    /// the store has them and the rest as PDFKit does. Throws when it can't be made.
+    public func currentDocument(of document: PDFDocument) throws -> Palimpsest.Document {
+        let plan = plan(for: document, reporting: false)
+        guard let copy = options.writeCopy(document) else { throw Unmatched.readBack(page: nil, "PDFKit can't write it") }
+        return try edited(plan: plan, copy: copy, of: document)
+    }
+
+    /// Gives each text box taken from PDFKit's copy its font and colour as /DA, a string
+    /// (12.5.6.6, 12.7.4.3), where the copy has none or not a string. (PDFKit 27.2 writes a
+    /// new text box's /DA as a name in a file read from disk: other readers, and PDFKit
+    /// reading it back, lose the box's font.)
+    static func writeTextBoxFonts(of pdf: PDFDocument, plan: Plan, into document: Palimpsest.Document) throws {
+        let pageIDs = try document.pageIDs
+        guard pageIDs.count == plan.pages.count else { return }
+        for (index, planned) in plan.pages.enumerated() where planned.annotations.contains(where: {
+            if $0.type == "FreeText", case .unchanged = $0.correspondence { return false }
+            return $0.type == "FreeText"
+        }) {
+            guard let shown = pdf.page(at: index)?.annotations, shown.count == planned.annotations.count else { continue }
+            let ids = try Palimpsest.Page(document: document, id: pageIDs[index]).annotationIDs
+            let types = ids.map { document.object($0).dictionaryValue?.name("Subtype")?.string }
+            guard let pairs = align(types, shown.map(\.type)) else { continue }
+            for case let (position?, s?) in pairs where shown[s].type == "FreeText" {
+                if case .unchanged = planned.annotations[s].correspondence { continue }
+                guard var d = document.object(ids[position]).dictionaryValue,
+                      document.value("DA", in: d)?.stringValue == nil,
+                      let appearance = defaultAppearance(of: shown[s]) else { continue }
+                d["DA"] = .string(PDFString(bytes: Array(appearance.utf8)))
+                document.set(ids[position], to: .dictionary(d))
+            }
+        }
+    }
+
+    /// A text box's /DA as PDFKit writes it: its font, size and text colour.
+    static func defaultAppearance(of annotation: PDFAnnotation) -> String? {
+        guard let font = annotation.font else { return nil }
+        func number(_ x: CGFloat) -> String {
+            var text = String(format: "%.4f", Double(x))
+            while text.hasSuffix("0") { text.removeLast() }
+            if text.hasSuffix(".") { text.removeLast() }
+            return text == "-0" ? "0" : text
+        }
+        // The colour's own components, as PDFKit writes them; others in sRGB.
+        let color: String
+        let cg = annotation.fontColor?.cgColor
+        let own = cg?.components ?? []
+        switch cg?.colorSpace?.model {
+        case .monochrome? where own.count >= 1: color = "\(number(own[0])) g"
+        case .rgb? where own.count >= 3: color = "\(number(own[0])) \(number(own[1])) \(number(own[2])) rg"
+        case .cmyk? where own.count >= 4: color = "\(number(own[0])) \(number(own[1])) \(number(own[2])) \(number(own[3])) k"
+        default:
+            let c = annotation.fontColor.map(colorComponents) ?? []
+            color = c.count >= 3 ? "\(number(c[0])) \(number(c[1])) \(number(c[2])) rg" : "0 g"
+        }
+        return "/\(font.fontName) \(number(font.pointSize)) Tf \(color)"
     }
 
     /// `plan` lined up with the copy's /Annots. PDFKit writes a popup for a note that has
@@ -251,6 +330,8 @@ public final class FileBridge {
         public let incremental: Bool
         /// Why it couldn't be: nil when it is, or when there was no file to add to.
         public let whyWhole: String?
+        /// What's wrong with it (`SaveAudit`), when saves are checked (`checksSaves`).
+        public internal(set) var problems: [SaveAudit.Problem] = []
 
         public init(data: Data, incremental: Bool, whyWhole: String?) {
             self.data = data
@@ -259,23 +340,57 @@ public final class FileBridge {
         }
     }
 
+    /// Whether every save is checked for what a save shouldn't do (`SaveAudit`), its
+    /// problems logged as faults and given in `Saved.problems`: in debug builds, so
+    /// that tests and trying the app out catch them.
+    #if DEBUG
+    public static var checksSaves = true
+    #else
+    public static var checksSaves = false
+    #endif
+
+    private func checked(_ saved: Saved) -> Saved {
+        guard Self.checksSaves else { return saved }
+        var saved = saved
+        saved.problems = SaveAudit.problems(saved: saved.data, previous: saved.incremental ? data : nil)
+        for problem in saved.problems {
+            Self.log.fault("The save \(saved.incremental ? "update" : "copy", privacy: .public) has a problem: \(problem.description, privacy: .public)")
+        }
+        return saved
+    }
+
     /// `document` as a file: the file it was read from with the changes added at its end,
     /// checked by reading it back; if that fails, PDFKit's copy, written anew
     /// (`incremental` false, `whyWhole` saying why). nil if PDFKit can't write it.
     public func save(_ document: PDFDocument) -> Saved? {
         // What changed is worked out before the copy is written, which may adjust the
         // document for writing.
-        let plan = plan(for: document)
+        var plan = plan(for: document)
         guard let copy = options.writeCopy(document) else { return nil }
         do {
-            let saved = try savedData(plan: plan, copy: copy)
-            if saved != data { try checkReadBack(saved, of: document, plan: plan, copy: copy) }
+            var saved = try savedData(plan: plan, copy: copy, of: document)
+            if saved != data {
+                let misread = try checkReadBack(saved, of: document, plan: plan, copy: copy)
+                // Annotations kept as the file has them, that it shows otherwise than the
+                // screen (and PDFKit's copy) do: written again, from the copy.
+                if !misread.isEmpty {
+                    for (page, index, what) in misread {
+                        guard case .unchanged(let id) = plan.pages[page].annotations[index].correspondence else { continue }
+                        plan.pages[page].annotations[index].correspondence = .changed(id)
+                        Self.log.notice("Writing again what the file showed otherwise: \(what, privacy: .public)")
+                    }
+                    saved = try savedData(plan: plan, copy: copy, of: document)
+                    if let (page, _, what) = try checkReadBack(saved, of: document, plan: plan, copy: copy).first {
+                        throw Unmatched.readBack(page: page, what)
+                    }
+                }
+            }
             Self.log.info("Saved \(saved.count - self.data.count) bytes as an update of a \(self.data.count)-byte file")
-            return Saved(data: saved, incremental: true, whyWhole: nil)
+            return checked(Saved(data: saved, incremental: true, whyWhole: nil))
         } catch {
             let why = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
             Self.log.notice("Can't save as an update: \(why, privacy: .public)")
-            return Saved(data: copy, incremental: false, whyWhole: why)
+            return checked(Saved(data: copy, incremental: false, whyWhole: why))
         }
     }
 
@@ -363,8 +478,12 @@ public final class FileBridge {
     /// shows wherever `copy` (PDFKit's save of it, the alternative) does: the same pages,
     /// and on every page `plan` changes (or that lost annotations), the same annotations
     /// with the same properties. (What PDFKit's own save doesn't keep either, such as the
-    /// size PDFKit gives a new note, no save can.) Throws `Unmatched.readBack`.
-    func checkReadBack(_ saved: Data, of document: PDFDocument, plan: Plan, copy: Data) throws {
+    /// size PDFKit gives a new note, no save can.) Throws `Unmatched.readBack`; returns the
+    /// annotations kept as the file had them that it shows otherwise (page, index on it,
+    /// what differs), which a save can write again.
+    @discardableResult
+    func checkReadBack(_ saved: Data, of document: PDFDocument, plan: Plan, copy: Data) throws -> [(page: Int, index: Int, what: String)] {
+        var misread: [(page: Int, index: Int, what: String)] = []
         guard let reread = PDFDocument(data: saved) else { throw Unmatched.readBack(page: nil, "PDFKit can't open it") }
         guard reread.pageCount == document.pageCount else {
             throw Unmatched.readBack(page: nil, "\(reread.pageCount) pages instead of \(document.pageCount)")
@@ -401,17 +520,28 @@ public final class FileBridge {
                 if Self.isButton(shown[s]) {
                     screen["/V"] = nil; file["/V"] = nil; copied?["/V"] = nil
                 }
-                // A difference counts where the copy shows the annotation as on screen.
+                // A difference counts where the copy shows the annotation as on screen, or
+                // where the bridge writes the key itself (in an annotation it writes).
+                let ignored = options.ignoredChanges(shown[s])
                 let lost = Self.differences(screen, file).filter { key in
+                    if ignored.contains(key) { return false }
+                    if let a = screen[key], let b = file[key], Self.sameButForRounding(a, b) { return false }
                     if screen[key] == nil, Self.addedBySaving.contains(key) { return false }
+                    if Self.writtenByTheBridge[shown[s].type ?? ""]?.contains(key) == true { return true }
                     return copied.map { $0[key] == screen[key] } ?? true
                 }
                 if let key = lost.first {
-                    throw Unmatched.readBack(page: index, "\(shown[s].type ?? "?") \(s + 1) has \(key) \(file[key] ?? "none") "
-                                             + "instead of \(screen[key] ?? "none")" + (lost.count > 1 ? " (and \(lost.dropFirst().joined(separator: " ")))" : ""))
+                    let what = "\(shown[s].type ?? "?") \(s + 1) has \(key) \(file[key] ?? "none") "
+                        + "instead of \(screen[key] ?? "none")" + (lost.count > 1 ? " (and \(lost.dropFirst().joined(separator: " ")))" : "")
+                    if s < planned.annotations.count, case .unchanged = planned.annotations[s].correspondence {
+                        misread.append((index, s, what))
+                    } else {
+                        throw Unmatched.readBack(page: index, what)
+                    }
                 }
             }
         }
+        return misread
     }
 
     /// A checkbox or a radio button.
@@ -419,6 +549,10 @@ public final class FileBridge {
         annotation.type == "Widget" && annotation.widgetFieldType == .button
             && [.checkBoxControl, .radioButtonControl].contains(annotation.widgetControlType)
     }
+
+    /// Keys the bridge writes itself, by subtype, in annotations it takes from the copy
+    /// (see `writeTextBoxFonts`).
+    private static let writtenByTheBridge: [String: Set<String>] = ["FreeText": ["/DA"]]
 
     /// Keys a saved annotation may have that it didn't have in memory.
     private static let addedBySaving: Set<String> = ["/NM", "/CreationDate", "/Type", "/AP", "/AAPL:AKExtras", "/F"]
@@ -467,6 +601,19 @@ public final class FileBridge {
             result[key] = describe(value, comparable: comparable)
         }
         return result
+    }
+
+    /// Whether two descriptions differ only in their numbers, and those by less than a
+    /// hundredth (PDFKit rounds what it writes: 215.4365 shown, 215.436 written).
+    static func sameButForRounding(_ a: String, _ b: String) -> Bool {
+        let number = try! NSRegularExpression(pattern: "-?[0-9]+(\\.[0-9]+)?")
+        func split(_ s: String) -> (String, [Double]) {
+            let range = NSRange(s.startIndex..., in: s)
+            let numbers = number.matches(in: s, range: range).compactMap { Range($0.range, in: s).flatMap { Double(s[$0]) } }
+            return (number.stringByReplacingMatches(in: s, range: range, withTemplate: "#"), numbers)
+        }
+        let (x, y) = (split(a), split(b))
+        return x.0 == y.0 && x.1.count == y.1.count && zip(x.1, y.1).allSatisfy { abs($0 - $1) < 0.01 }
     }
 
     /// The keys whose values differ.

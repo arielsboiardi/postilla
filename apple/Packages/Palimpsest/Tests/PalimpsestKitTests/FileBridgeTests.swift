@@ -30,13 +30,73 @@ final class FileBridgeTests: XCTestCase {
             try XCTUnwrap(pdf.page(at: page)?.annotations.first { $0.type == type })
         }
 
-        func save(as name: String) throws -> FileBridge.Saved {
+        func save(as name: String, file: StaticString = #filePath, line: UInt = #line) throws -> FileBridge.Saved {
             let saved = try XCTUnwrap(bridge.save(pdf))
+            XCTAssertEqual(saved.problems, [], "\(name): what a save shouldn't do", file: file, line: line)
             try? FileManager.default.createDirectory(at: FileBridgeTests.output, withIntermediateDirectories: true)
             try saved.data.write(to: FileBridgeTests.output.appendingPathComponent("kit " + name))
             try bridge.didSave(saved.data, document: pdf)
             return saved
         }
+    }
+
+    /// A text box as NoteIt makes one.
+    private static func textBox(at point: CGPoint) -> PDFAnnotation {
+        let box = PDFAnnotation(bounds: CGRect(origin: point, size: CGSize(width: 80, height: 24)), forType: .freeText, withProperties: nil)
+        box.font = NSFont(name: "Helvetica-Bold", size: 14)
+        box.fontColor = NSColor(srgbRed: 0, green: 0, blue: 1, alpha: 1)
+        box.contents = "Okay"
+        return box
+    }
+
+    /// The /DA of the saved file's first text box on page 1.
+    private static func savedDA(_ data: Data) throws -> PDFObject? {
+        let back = try Palimpsest.Document(data: data)
+        let box = try XCTUnwrap(try back.page(at: 0).annotations.first { $0.subtype == "FreeText" })
+        return box.dictionary["DA"].map { back.resolve($0) }
+    }
+
+    /// A new text box keeps its font and colour, as a string /DA (which PDFKit 27.2
+    /// writes as a name).
+    func testANewTextBoxKeepsItsFont() throws {
+        let opened = try Opened("classic.pdf")
+        try XCTUnwrap(opened.pdf.page(at: 0)).addAnnotation(Self.textBox(at: CGPoint(x: 100, y: 300)))
+        let saved = try opened.save(as: "classic text box.pdf")
+        XCTAssertTrue(saved.incremental, saved.whyWhole ?? "")
+        XCTAssertEqual(saved.problems, [])
+        // As PDFKit holds the colour (0.998 for 1, say).
+        let da = try XCTUnwrap(try Self.savedDA(saved.data)?.stringValue.map { String(decoding: $0.bytes, as: UTF8.self) })
+        let parts = da.split(separator: " ")
+        XCTAssertEqual(parts.prefix(3), ["/Helvetica-Bold", "14", "Tf"], da)
+        XCTAssertEqual(parts.last, "rg", da)
+        XCTAssertEqual(parts.dropFirst(3).dropLast().compactMap { Double($0) }.map { ($0 * 100).rounded() / 100 }, [0, 0, 1], da)
+        let back = try XCTUnwrap(PDFDocument(data: saved.data)?.page(at: 0)?.annotations.first { $0.type == "FreeText" })
+        XCTAssertEqual(back.font?.fontName, "Helvetica-Bold")
+        XCTAssertEqual(back.font?.pointSize, 14)
+    }
+
+    /// A kept text box the file shows otherwise than the screen (its /DA a name) is
+    /// written again when its page is saved, rather than the save refused.
+    func testAKeptAnnotationTheFileShowsOtherwiseIsWrittenAgain() throws {
+        let document = try Palimpsest.Document(data: try Data(contentsOf: Self.fixtures.appendingPathComponent("classic.pdf")))
+        try document.page(at: 0).addAnnotation([
+            "Subtype": .name("FreeText"), "Rect": .rect(CGRect(x: 100, y: 300, width: 80, height: 24)),
+            "Contents": .text("Okay"), "DA": .name("Helvetica-Bold 14 Tf 0 g")])
+        let original = try document.savedData()
+        let pdf = try XCTUnwrap(PDFDocument(data: original))
+        // As after a save in the session that made it: the screen has its font.
+        let box = try XCTUnwrap(pdf.page(at: 0)?.annotations.first { $0.type == "FreeText" })
+        box.font = NSFont(name: "Helvetica-Bold", size: 14)
+        box.fontColor = .black
+        let bridge = try FileBridge(data: original, document: pdf)
+        let note = PDFAnnotation(bounds: CGRect(x: 300, y: 300, width: 20, height: 20), forType: .text, withProperties: nil)
+        note.contents = "New"
+        try XCTUnwrap(pdf.page(at: 0)).addAnnotation(note)
+        let saved = try XCTUnwrap(bridge.save(pdf))
+        XCTAssertTrue(saved.incremental, saved.whyWhole ?? "")
+        XCTAssertEqual(saved.problems, [])
+        XCTAssertEqual(saved.data.prefix(original.count), original)
+        XCTAssertNotNil(try Self.savedDA(saved.data)?.stringValue)
     }
 
     func testNothingChangedWritesNothing() throws {
@@ -55,6 +115,7 @@ final class FileBridgeTests: XCTestCase {
         note.markEdited()
         let saved = try opened.save(as: "classic edited.pdf")
         XCTAssertTrue(saved.incremental, saved.whyWhole ?? "")
+        XCTAssertEqual(saved.problems, [])
         XCTAssertEqual(saved.data.prefix(opened.original.count), opened.original)
         XCTAssertEqual(opened.bridge.unrecordedChanges, [])
         let back = try Palimpsest.Document(data: saved.data)
@@ -80,6 +141,7 @@ final class FileBridgeTests: XCTestCase {
         try opened.annotation("Text").contents = "Changed behind the app's back"
         let saved = try opened.save(as: "classic unmarked.pdf")
         XCTAssertTrue(saved.incremental, saved.whyWhole ?? "")
+        XCTAssertEqual(saved.problems, [])
         XCTAssertNotEqual(saved.data, opened.original)
         XCTAssertEqual(opened.bridge.unrecordedChanges.count, 1)
         XCTAssertTrue(opened.bridge.unrecordedChanges.first?.hasPrefix("Text") == true)
