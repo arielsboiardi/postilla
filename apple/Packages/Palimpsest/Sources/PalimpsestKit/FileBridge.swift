@@ -725,6 +725,10 @@ import AppKit
 typealias KitColor = NSColor
 typealias KitBezierPath = NSBezierPath
 
+extension NSBezierPath {
+    func addLineSegment(to point: CGPoint) { line(to: point) }
+}
+
 extension NSValue {
     var kitRect: CGRect { rectValue }
     var kitPoint: CGPoint { pointValue }
@@ -747,6 +751,10 @@ func pathElements(_ path: NSBezierPath) -> [[CGPoint]] {
 import UIKit
 typealias KitColor = UIColor
 typealias KitBezierPath = UIBezierPath
+
+extension UIBezierPath {
+    func addLineSegment(to point: CGPoint) { addLine(to: point) }
+}
 
 extension NSValue {
     var kitRect: CGRect { cgRectValue }

@@ -38,9 +38,9 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Toggle("Edit areas without PDFKit (trial)", isOn: $palimpsestAreas)
+                    Toggle("Edit annotations without PDFKit (trial)", isOn: $palimpsestAreas)
                         .disabled(!savesUpdates)
-                    Text("Areas are changed, drawn and saved by NoteIt's own PDF code, and PDFKit only shows them. "
+                    Text("Areas, drawings and lines are changed and saved by NoteIt's own PDF code, and PDFKit only shows them. "
                          + "For files opened after you turn it on.")
                         .font(.callout)
                         .foregroundStyle(.secondary)

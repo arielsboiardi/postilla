@@ -149,8 +149,8 @@ enum ReadingSettings {
         UserDefaults.standard.object(forKey: savesUpdatesKey) as? Bool ?? true
     }
 
-    /// Trial: areas (squares and circles) are kept and drawn by Palimpsest, and PDFKit
-    /// only shows them (see `EditableFile`). Off (the default). Takes effect for files
+    /// Trial: areas, drawings and lines are kept by Palimpsest, and PDFKit only shows them
+    /// (see `StoreEdits`). Off (the default). Takes effect for files
     /// opened afterwards, and only while saves add changes to the end of the file.
     static var palimpsestAreas: Bool {
         savesUpdates && UserDefaults.standard.bool(forKey: palimpsestAreasKey)

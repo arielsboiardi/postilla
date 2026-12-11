@@ -269,6 +269,79 @@ public final class StoreAnnotation: PDFAnnotation {
         self.border = border
         contents = d["Contents"].flatMap { document.resolve($0).textValue }
         userName = d["T"].flatMap { document.resolve($0).textValue }
+        let subtype = d.name("Subtype")
+        if let subtype, type != subtype.string { type = subtype.string }
+        // Ink strokes and a line's ends are relative to the bounds' origin in PDFKit.
+        if subtype == "Ink" {
+            for old in paths ?? [] { remove(old) }
+            let strokes = d["InkList"].flatMap { document.resolve($0).arrayValue } ?? []
+            for stroke in strokes {
+                let numbers = document.resolve(stroke).arrayValue?.compactMap(\.numberValue) ?? []
+                guard numbers.count >= 2 else { continue }
+                let path = KitBezierPath()
+                for i in stride(from: 0, to: numbers.count - 1, by: 2) {
+                    let p = CGPoint(x: numbers[i] - rect.minX, y: numbers[i + 1] - rect.minY)
+                    if i == 0 { path.move(to: p) } else { path.addLineSegment(to: p) }
+                }
+                path.lineWidth = border.lineWidth
+                add(path)
+            }
+        } else if subtype == "Line", let l = d["L"]?.arrayValue?.compactMap(\.numberValue), l.count == 4 {
+            startPoint = CGPoint(x: l[0] - rect.minX, y: l[1] - rect.minY)
+            endPoint = CGPoint(x: l[2] - rect.minX, y: l[3] - rect.minY)
+            let ends = d["LE"]?.arrayValue?.compactMap(\.nameValue) ?? []
+            startLineStyle = ends.count == 2 ? Self.lineStyle(ends[0]) : .none
+            endLineStyle = ends.count == 2 ? Self.lineStyle(ends[1]) : .none
+        }
+    }
+
+    /// A line ending's name (12.5.6.7, Table 179) as PDFKit's style.
+    public static func lineStyle(_ name: PDFName) -> PDFLineStyle {
+        switch name.string {
+        case "Square": return .square
+        case "Circle": return .circle
+        case "Diamond": return .diamond
+        case "OpenArrow": return .openArrow
+        case "ClosedArrow": return .closedArrow
+        default: return .none
+        }
+    }
+
+    /// PDFKit's line ending style as its name.
+    public static func lineStyleName(_ style: PDFLineStyle) -> PDFName {
+        switch style {
+        case .square: return "Square"
+        case .circle: return "Circle"
+        case .diamond: return "Diamond"
+        case .openArrow: return "OpenArrow"
+        case .closedArrow: return "ClosedArrow"
+        default: return "None"
+        }
+    }
+
+    /// The annotation as PDFKit draws it from its properties, into a one-page PDF the size
+    /// of its bounds (in page coordinates): an appearance for `Appearance.importing`, for
+    /// types Palimpsest doesn't draw yet. PDFKit then decides only how it looks.
+    public static func pdfKitPicture(of annotation: PDFAnnotation) -> Data? {
+        var box = annotation.bounds.standardized
+        guard box.width > 0, box.height > 0 else { return nil }
+        let data = NSMutableData()
+        guard let consumer = CGDataConsumer(data: data as CFMutableData),
+              let context = CGContext(consumer: consumer, mediaBox: &box, nil) else { return nil }
+        context.beginPDFPage(nil)
+        if let standIn = annotation as? StoreAnnotation {
+            standIn.drawAsPDFKit(in: context)
+        } else {
+            annotation.draw(with: .mediaBox, in: context)
+        }
+        context.endPDFPage()
+        context.closePDF()
+        return data as Data
+    }
+
+    /// PDFKit's own drawing of its properties, not the file's appearance.
+    func drawAsPDFKit(in context: CGContext) {
+        super.draw(with: .mediaBox, in: context)
     }
 
     /// An annotation colour (12.5.2: gray, RGB or CMYK components).
@@ -289,11 +362,14 @@ public final class StoreAnnotation: PDFAnnotation {
         // Its bounds, which follow a drag before the drag is made a change.
         let rect = bounds.standardized
         guard let drawing, let page = drawing.page, rect.width > 0, rect.height > 0 else { return }
-        let box = page.getBoxRect(.mediaBox)
+        let form = page.getBoxRect(.mediaBox)
         context.saveGState()
+        // PDFKit gives a subclass's drawing the page's space as it is, not turned and
+        // cropped as the page is shown (it does that for its own annotations).
+        self.page?.transform(context, for: box)
         context.translateBy(x: rect.minX, y: rect.minY)
-        context.scaleBy(x: rect.width / box.width, y: rect.height / box.height)
-        context.translateBy(x: -box.minX, y: -box.minY)
+        context.scaleBy(x: rect.width / form.width, y: rect.height / form.height)
+        context.translateBy(x: -form.minX, y: -form.minY)
         context.drawPDFPage(page)
         context.restoreGState()
     }

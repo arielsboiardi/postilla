@@ -22,6 +22,8 @@ final class StoreEditsTests: XCTestCase {
             undo.groupsByEvent = false
             editor.undoManager = undo
             bridge = try FileBridge(data: original, document: store.pdf, options: .noteIt, store: store)
+            // As the document sets it.
+            editor.writePages = { [bridge, pdf = store.pdf] indices in try bridge.pdfData(ofPages: indices, of: pdf) }
         }
 
         /// One undo step, as one event of the app makes.
@@ -31,9 +33,10 @@ final class StoreEditsTests: XCTestCase {
             undo.endUndoGrouping()
         }
 
-        func save(as name: String) throws -> FileBridge.Saved {
+        func save(as name: String, file: StaticString = #filePath, line: UInt = #line) throws -> FileBridge.Saved {
             let saved = try XCTUnwrap(bridge.save(pdf))
-            XCTAssertEqual(bridge.unrecordedChanges, [])
+            XCTAssertEqual(bridge.unrecordedChanges, [], file: file, line: line)
+            XCTAssertEqual(saved.problems, [], "\(name): what a save shouldn't do", file: file, line: line)
             try SaveIntegrityTests.write(saved.data, as: name)
             try bridge.didSave(saved.data, document: pdf)
             return saved
@@ -88,6 +91,7 @@ final class StoreEditsTests: XCTestCase {
         XCTAssertEqual(redone.bounds.minX, x, accuracy: 0.01)
         let saved = try session.save(as: "readme-example store edited.pdf")
         XCTAssertTrue(saved.incremental, saved.whyWhole ?? "")
+        XCTAssertEqual(saved.problems, [])
         XCTAssertEqual(saved.data.prefix(session.original.count), session.original)
 
         // The saved file looks as the document did.
@@ -128,6 +132,7 @@ final class StoreEditsTests: XCTestCase {
         session.step { session.editor.setNote("Next to an area", of: note) }
         let saved = try session.save(as: "readme-example store and note.pdf")
         XCTAssertTrue(saved.incremental, saved.whyWhole ?? "")
+        XCTAssertEqual(saved.problems, [])
         let reread = try XCTUnwrap(PDFDocument(data: saved.data)?.page(at: 0))
         XCTAssertTrue(reread.annotations.contains { $0.type == "Text" && $0.contents == "Next to an area" })
         XCTAssertTrue(reread.annotations.contains { $0.type == "Square" && abs($0.bounds.minX - (300 - $0.lineWidth / 2)) < 1 })
@@ -147,6 +152,7 @@ final class StoreEditsTests: XCTestCase {
         XCTAssertTrue(PDFAnnotation.sameColor(area.color, .systemRed))
         let saved = try session.save(as: "export-marks store page deleted.pdf")
         XCTAssertTrue(saved.incremental, saved.whyWhole ?? "")
+        XCTAssertEqual(saved.problems, [])
         let reread = try XCTUnwrap(PDFDocument(data: saved.data))
         XCTAssertEqual(reread.pageCount, session.pdf.pageCount)
         XCTAssertTrue(reread.page(at: reread.pageCount - 1)!.annotations.contains {
@@ -159,13 +165,188 @@ final class StoreEditsTests: XCTestCase {
         session.step { editor.addArea(CGRect(x: 50, y: 50, width: 60, height: 60), on: first) }
         let again = try session.save(as: "export-marks store page restored.pdf")
         XCTAssertTrue(again.incremental, again.whyWhole ?? "")
+        XCTAssertEqual(again.problems, [])
         let back = try XCTUnwrap(PDFDocument(data: again.data))
         XCTAssertEqual(back.pageCount, session.pdf.pageCount)
         XCTAssertEqual(back.page(at: 0)!.annotations.filter { $0.type == "Square" }.count, 1)
         XCTAssertEqual(back.page(at: back.pageCount - 1)!.annotations.filter { $0.type == "Square" }.count, 1)
-        // Pages copied out keep their areas, as PDFKit writes them.
-        let copied = try XCTUnwrap(editor.pdfData(ofPages: [0]).flatMap(PDFDocument.init(data:)))
+        // Pages copied out keep their areas, drawn: written by Palimpsest, they look as
+        // on screen, in PDFKit and in MuPDF.
+        let copiedData = try XCTUnwrap(editor.pdfData(ofPages: [0]))
+        let copied = try XCTUnwrap(PDFDocument(data: copiedData))
+        XCTAssertEqual(copied.pageCount, 1)
         XCTAssertEqual(copied.page(at: 0)!.annotations.filter { $0.type == "Square" }.count, 1)
+        XCTAssertLessThan(Self.difference(session.pdf, copied), 0.001, "PDFKit")
+        let region = try XCTUnwrap(first.annotations.first { $0.type == "Square" }).bounds
+        if let muPDF = Self.muPDFDifference(copiedData, screen: session.pdf, in: region) {
+            XCTAssertLessThan(muPDF, 0.02, "MuPDF draws the area otherwise than the screen")
+        }
+    }
+
+    /// Drawings and lines: drawn, restyled, reshaped (a curve made straight and back),
+    /// undone, saved; the saved page looks as the screen did, in PDFKit and in MuPDF.
+    func testDrawingsAndLinesAreEditedAndSaved() throws {
+        let session = try Session("readme-example.pdf")
+        let editor = session.editor
+        let page = try XCTUnwrap(session.pdf.page(at: 0))
+        // Below the text (the page is 300 points tall).
+        let squiggle = (0..<30).map { CGPoint(x: 80 + Double($0) * 6, y: 50 + sin(Double($0) / 3) * 25) }
+        session.step { editor.addInk(points: squiggle, on: page) }
+        let ink = try XCTUnwrap(page.annotations.last as? StoreAnnotation)
+        XCTAssertEqual(ink.type, "Ink")
+        session.step { editor.edit(ink, actionName: "Colour") { $0.setColor(.systemBlue) } }
+        session.step { editor.edit(ink, actionName: "Width") { $0.changeLineWidth(5) } }
+
+        session.step { editor.addLine(through: [CGPoint(x: 300, y: 20), CGPoint(x: 360, y: 90), CGPoint(x: 450, y: 40)], on: page) }
+        let line = try XCTUnwrap(editor.selectedAnnotation as? StoreAnnotation)
+        XCTAssertTrue(line.isSpline)
+        session.step { editor.edit(line, actionName: "Arrows") { AnnotationFactory.setSpline(line.splinePoints!, arrows: .end, of: $0) } }
+        // Straight: a Line annotation now, in the file too.
+        session.step { editor.edit(line, actionName: "Straighten") { AnnotationFactory.setSpline([CGPoint(x: 300, y: 20), CGPoint(x: 450, y: 40)], of: $0) } }
+        XCTAssertEqual(line.type, "Line")
+        XCTAssertEqual(session.store.document.object(line.objectID).dictionaryValue?.name("Subtype"), "Line")
+        // Undone: a curve again.
+        session.undo.undo()
+        XCTAssertEqual(line.type, "Ink")
+        XCTAssertEqual(line.lineArrows, .end)
+        XCTAssertEqual(line.splinePoints?.count, 3)
+
+        // Where the drawings are. MuPDF and PDFKit draw the page's text a little
+        // differently: as much as they do there unedited is allowed.
+        let region = ink.bounds.union(line.bounds)
+        let unedited = try XCTUnwrap(PDFDocument(data: session.original))
+        let baseline = Self.muPDFDifference(session.original, screen: unedited, in: region)
+        let saved = try session.save(as: "readme-example store ink.pdf")
+        XCTAssertTrue(saved.incremental, saved.whyWhole ?? "")
+        XCTAssertEqual(saved.problems, [])
+        // The drawings replaced before the save aren't written, nor a colour profile twice.
+        XCTAssertEqual(try Self.waste(in: saved.data, after: session.original).unreferenced, [])
+        XCTAssertEqual(try Self.waste(in: saved.data, after: session.original).repeated, 0)
+        let reread = try XCTUnwrap(PDFDocument(data: saved.data))
+        XCTAssertLessThan(Self.difference(session.pdf, reread), 0.001, "PDFKit")
+        if let baseline, let muPDF = Self.muPDFDifference(saved.data, screen: session.pdf, in: region),
+           let drawn = Self.muPDFDifference(saved.data, screen: unedited, in: region) {
+            print("Where the drawings are: MuPDF against PDFKit \(baseline) unedited, \(muPDF) edited; MuPDF's edit changed \(drawn)")
+            XCTAssertLessThan(muPDF - baseline, 0.01, "MuPDF draws them otherwise than the screen")
+            XCTAssertGreaterThan(drawn, 0.02, "MuPDF doesn't draw them")
+        }
+        // NoteIt reads the line back as a line it can edit.
+        EditorState.readNoteItState(of: reread)
+        let back = try XCTUnwrap(reread.page(at: 0)?.annotations.last { $0.isSpline })
+        XCTAssertEqual(back.splinePoints?.count, 3)
+        XCTAssertEqual(back.lineArrows, .end)
+        XCTAssertEqual(back.lineWidth, line.lineWidth)
+        let drawing = try XCTUnwrap(reread.page(at: 0)?.annotations.first { $0.type == "Ink" && !$0.isSpline })
+        XCTAssertTrue(PDFAnnotation.sameColor(drawing.color, .systemBlue))
+        XCTAssertEqual(drawing.lineWidth, 5)
+
+        // Straight, saved: a Line annotation with its arrow.
+        session.step { editor.edit(line, actionName: "Straighten") { AnnotationFactory.setSpline([CGPoint(x: 300, y: 20), CGPoint(x: 450, y: 40)], of: $0) } }
+        let straight = try session.save(as: "readme-example store line.pdf")
+        let lineBack = try XCTUnwrap(PDFDocument(data: straight.data)?.page(at: 0)?.annotations.first { $0.type == "Line" })
+        XCTAssertEqual(lineBack.endLineStyle, .openArrow)
+        XCTAssertLessThan(Self.difference(session.pdf, PDFDocument(data: straight.data)!), 0.001, "PDFKit")
+        if let baseline, let muPDF = Self.muPDFDifference(straight.data, screen: session.pdf, in: region) {
+            XCTAssertLessThan(muPDF - baseline, 0.01, "MuPDF draws them otherwise than the screen")
+        }
+
+        // Undone after the saves: a curve again, then without its arrow, whose drawing
+        // the first save left out (it was replaced before) and the undo brings back.
+        session.undo.undo()
+        session.undo.undo()
+        XCTAssertEqual(line.type, "Ink")
+        XCTAssertEqual(line.lineArrows, .none)
+        let arrowless = try session.save(as: "readme-example store line undone.pdf")
+        XCTAssertTrue(arrowless.incremental, arrowless.whyWhole ?? "")
+        XCTAssertEqual(arrowless.problems, [])
+        XCTAssertEqual(try Self.waste(in: arrowless.data, after: straight.data).unreferenced, [])
+        XCTAssertLessThan(Self.difference(session.pdf, PDFDocument(data: arrowless.data)!), 0.001, "PDFKit")
+        let arrowlessBack = try XCTUnwrap(PDFDocument(data: arrowless.data))
+        EditorState.readNoteItState(of: arrowlessBack)
+        let curveBack = try XCTUnwrap(arrowlessBack.page(at: 0)?.annotations.last { $0.isSpline })
+        XCTAssertEqual(curveBack.lineArrows, .none)
+
+        // The page copied out as a new file, with a highlight PDFKit keeps: all of it
+        // there, drawn as on screen; the line still a line NoteIt edits.
+        let highlight = PDFAnnotation(bounds: CGRect(x: 70, y: 200, width: 120, height: 14), forType: .highlight, withProperties: nil)
+        highlight.color = .systemYellow
+        session.step { editor.add([(page, highlight)], actionName: "Highlight") }
+        let copiedData = try XCTUnwrap(editor.pdfData(ofPages: [0]))
+        let copied = try XCTUnwrap(PDFDocument(data: copiedData))
+        XCTAssertEqual(copied.page(at: 0)?.annotations.compactMap(\.type).sorted(), page.annotations.compactMap(\.type).sorted())
+        XCTAssertLessThan(Self.difference(session.pdf, copied), 0.001, "PDFKit")
+        if let baseline, let muPDF = Self.muPDFDifference(copiedData, screen: session.pdf, in: region) {
+            XCTAssertLessThan(muPDF - baseline, 0.01, "MuPDF draws them otherwise than the screen")
+        }
+        EditorState.readNoteItState(of: copied)
+        XCTAssertEqual(copied.page(at: 0)?.annotations.last { $0.isSpline }?.splinePoints?.count, 3)
+        try SaveIntegrityTests.write(copiedData, as: "readme-example store pages copied.pdf")
+    }
+
+    /// What an update writes that nothing uses: objects nothing the file uses refers to,
+    /// and streams with the same bytes as another it adds.
+    static func waste(in saved: Data, after original: Data) throws -> (unreferenced: [Int], repeated: Int) {
+        let before = Set(try PDFFile(data: original).objectNumbers)
+        let document = try Palimpsest.Document(data: saved)
+        let added = Set(try PDFFile(data: saved).objectNumbers.filter { !before.contains($0) })
+        var reached = Set<Int>()
+        var queue: [PDFObject] = document.trailer.map(\.value)
+        while let value = queue.popLast() {
+            switch value {
+            case .reference(let id): if reached.insert(id.number).inserted { queue.append(document.object(id)) }
+            case .array(let items): queue += items
+            case .dictionary(let d): d.forEach { queue.append($0.value) }
+            case .stream(let s): s.dictionary.forEach { queue.append($0.value) }
+            default: break
+            }
+        }
+        var seen = Set<Data>(), repeated = 0
+        for number in added {
+            guard case .stream(let s) = document.object(ObjectID(number, 0)), s.dictionary["Type"]?.nameValue != "XRef" else { continue }
+            if !seen.insert(Data(s.encodedData)).inserted { repeated += 1 }
+        }
+        return (added.subtracting(reached).sorted(), repeated)
+    }
+
+    /// The share of page 1's pixels that differ clearly between MuPDF's drawing of `data`
+    /// and PDFKit's of `screen`; nil without mutool.
+    static func muPDFDifference(_ data: Data, screen: PDFDocument, in region: CGRect) -> Double? {
+        guard let mutool = ["/opt/homebrew/bin/mutool", "/usr/local/bin/mutool"].first(where: FileManager.default.isExecutableFile) else { return nil }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let pdf = folder.appendingPathComponent("in.pdf"), png = folder.appendingPathComponent("out.png")
+        try? data.write(to: pdf)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: mutool)
+        process.arguments = ["draw", "-q", "-r", "72", "-c", "rgb", "-o", png.path, pdf.path, "1"]
+        try? process.run()
+        process.waitUntilExit()
+        guard let source = CGImageSourceCreateWithURL(png as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        let page = screen.page(at: 0)!
+        let box = page.bounds(for: .mediaBox)
+        let (w, h) = (Int(box.width), Int(box.height))
+        func pixels(_ draw: (CGContext) -> Void) -> [UInt8] {
+            var bytes = [UInt8](repeating: 255, count: w * h * 4)
+            bytes.withUnsafeMutableBytes { buffer in
+                let context = CGContext(data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+                draw(context)
+            }
+            return bytes
+        }
+        let theirs = pixels { $0.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h)) }
+        let ours = pixels { page.draw(with: .mediaBox, to: $0) }
+        let r = region.offsetBy(dx: -box.minX, dy: -box.minY).integral.intersection(CGRect(x: 0, y: 0, width: w, height: h))
+        var differing = 0
+        for y in Int(r.minY)..<Int(r.maxY) {
+            for x in Int(r.minX)..<Int(r.maxX) {
+                let i = ((h - 1 - y) * w + x) * 4
+                if (0..<3).contains(where: { abs(Int(ours[i + $0]) - Int(theirs[i + $0])) > 64 }) { differing += 1 }
+            }
+        }
+        return Double(differing) / Double(max(1, r.width * r.height))
     }
 
     /// The share of page 1's pixels that differ by more than a little, as PDFKit draws them.

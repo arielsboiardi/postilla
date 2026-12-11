@@ -621,19 +621,41 @@ stand-ins drew (fewer than 0.1% of pixels differ); undoing before a save writes 
 after a save writes the removal; 400 squares on a page draw in 3.5 ms with stand-ins and
 3.2 ms when PDFKit draws them from the file.
 
-**In NoteIt**, behind Settings ▸ "Edit areas without PDFKit (trial)", off by default
-(`StoreEdits.swift`, `StoreEditsTests`):
+**In NoteIt**, behind Settings ▸ "Edit annotations without PDFKit (trial)", off by
+default (`StoreEdits.swift`, `StoreEditsTests`), for areas, drawings and lines:
 
-- A file opened with it on is read by `EditableFile`; its areas (squares and circles)
-  are stand-ins. A `FileBridge` built on the store (`store:`) takes every other edit from
+- A file opened with it on is read by `EditableFile`; its squares, circles, ink and
+  lines are stand-ins (a NoteIt line is a Line when straight, Ink when curved, and
+  turns from one to the other in place). A `FileBridge` built on the store (`store:`) takes every other edit from
   PDFKit as before, leaves the stand-ins to the store, and builds its update on the
   store's document, so one save writes both.
 - NoteIt's editing code is unchanged: it sets a stand-in's PDFKit properties as for any
-  annotation (colour, fill, opacity, outline, dashes, bounds). At the end of each edit,
-  `AreaKeys` writes them as the area's keys (and NoteIt's own style keys), Palimpsest
-  draws the appearance, and the change is the undo step. A drag moves the stand-in's
+  annotation (colour, fill, opacity, outline, dashes, bounds, strokes, a line's ends).
+  At the end of each edit, `StoreKeys` writes them as the annotation's keys (NoteIt's
+  own /NoteIt… keys copied as they are), its appearance is drawn, and the change is the
+  undo step. Areas are drawn by Palimpsest; drawings and lines by PDFKit as a brush
+  (`StoreAnnotation.pdfKitPicture`, imported with `Appearance.importing`). A drag moves the stand-in's
   bounds live; the drawing follows when the drag ends. New areas and deleted ones are
   added to and removed from the file's objects.
+- Each edit draws anew, so a drawing replaced before a save is an object nothing refers
+  to: an update leaves out objects added since the last save that nothing it writes
+  refers to (`Document.unreferencedNewObjects`). They're kept aside, and an undo after
+  the save that brings back what refers to one brings it back too (`rebased(onto:)`).
+  Streams that refer to nothing (the colour profile each PDFKit picture carries) are
+  imported once and shared, across saves too, and not at all when the file already has
+  the same stream (`Document.sharedStream`, which looks among the file's streams of the
+  same length). Objects set to what the file already has (a radio button set /Off that
+  was off) aren't written either (`Document.leftOut`).
+- Text boxes are still PDFKit's. The bridge writes a text box's /DA itself, from its font
+  and colour, where PDFKit's copy has it wrong (PDFKit 27.2 writes a new box's /DA as a
+  name in a file read from disk, and readers lose its font). A kept annotation that the
+  file shows otherwise than the screen is written again rather than the save refused.
+- Pages taken out as a new file (a document of some pages, pages copied or dragged
+  out) are written by Palimpsest whenever the file has a bridge, with the trial setting
+  or without: `FileBridge.currentDocument(of:)` builds what a save would write (the
+  store's objects and PDFKit's edits), and `importPages` takes the pages from it. PDFKit
+  alone would write the stand-ins without their drawings, used links with both /A and
+  /Dest, and objects nothing uses.
 - The store pairs its pages with PDFKit's by identity, so areas stay with their pages
   through page edits. An area drawn on a page the file doesn't have yet (inserted since
   the last save) is PDFKit's, and stays PDFKit's.
@@ -651,8 +673,8 @@ saved last in /Annots), popups of owned annotations, live previews of style slid
    extracted documents become `Document()` with imported pages (`importPages`), so they
    keep their annotations' objects.
 2. *Annotations NoteIt makes*: squares and circles (done, behind the trial setting),
-   then ink and lines, highlights, underlines, strikeouts, carets, notes (the icon),
-   text boxes, stamps. For each type:
+   ink and lines (done, drawn by the brush), then highlights, underlines, strikeouts,
+   carets, notes (the icon), text boxes, stamps. For each type:
    - *Keys*: a translator writes the type's keys from the properties NoteIt's editing
      code sets on its stand-in, as `AreaKeys` does for areas. This is what keeps PDFKit's
      writer out of the file, and is the work per type.
@@ -661,7 +683,8 @@ saved last in /Annots), popups of owned annotations, live previews of style slid
      appearance. Fonts come embedded with it, which covers text boxes. PDFKit then
      decides only how an annotation looks, never what the file says.
    - *Checked*: each type, saved, must look the same in PDFKit and in MuPDF (a test
-     comparing renders), so a macOS release that draws differently is caught.
+     comparing renders where the annotations are, against the same page unedited), so a
+     macOS release that draws differently is caught.
    - *Later*: Palimpsest's own drawing in place of the brush, type by type where it
      matters: shapes (done), then markup, ink and lines; text boxes last (fonts, 9.6).
 3. *Forms*: values set with `Forms.setValue`. Checkboxes and radio buttons keep their

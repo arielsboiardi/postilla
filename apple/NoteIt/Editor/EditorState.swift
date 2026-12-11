@@ -937,6 +937,10 @@ final class EditorState: ObservableObject {
                                                 color: style.platformColor, width: style.width)
         else { return }
         style.apply(to: line)
+        if storeOwns(line, on: page) {
+            selectedAnnotation = addToStore([(page, line)], actionName: "Draw Line").first
+            return
+        }
         add([(page, line)], actionName: "Draw Line")
         selectedAnnotation = line
     }
