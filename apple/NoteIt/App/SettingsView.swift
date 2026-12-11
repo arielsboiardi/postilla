@@ -7,6 +7,7 @@ struct SettingsView: View {
     @AppStorage(ReadingSettings.handSelectsAnnotationsKey) private var handSelectsAnnotations = false
     @AppStorage(ReadingSettings.autosaveKey) private var autosave = false
     @AppStorage(ReadingSettings.autoReloadKey) private var autoReload = false
+    @AppStorage(ReadingSettings.savesUpdatesKey) private var savesUpdates = true
 
     var body: some View {
         Form {
@@ -24,6 +25,14 @@ struct SettingsView: View {
                     Text(autoReload
                          ? "A file changed by another app is read again at once, unless you have unsaved changes in it."
                          : "When another app changes a file, a bar asks whether to read it again.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle("Add changes to the end of the file", isOn: $savesUpdates)
+                    Text(savesUpdates
+                         ? "Saving keeps the file as it was and adds your changes after it, so what you didn't change is never written again. Encrypted PDFs are saved whole."
+                         : "Saving writes the whole file anew.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }

@@ -41,6 +41,10 @@ final class OpenDocument: ObservableObject, Identifiable {
 
     var title: String { url?.deletingPathExtension().lastPathComponent ?? untitledName }
 
+    /// Saves the file as an incremental update (see `FileBridge`); nil for untitled
+    /// documents, and files it can't match.
+    private var bridge: FileBridge?
+
     /// Whether we started security-scoped access (files reopened from bookmarks).
     private var scopedAccess: Bool
     private var pendingSave: DispatchWorkItem?
@@ -91,6 +95,11 @@ final class OpenDocument: ObservableObject, Identifiable {
         stamp = FileStamp(url)
         editor.onChange = { [weak self] in self?.didEdit() }
         watcher = FileWatcher(url: url) { [weak self] in self?.fileChanged() }
+        do {
+            bridge = try FileBridge(data: data, document: pdf)
+        } catch {
+            FileBridge.log.notice("\(url.lastPathComponent, privacy: .private) will be saved whole: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     /// A new document with no file yet, showing `pdf`. It counts as unsaved.
@@ -286,12 +295,13 @@ final class OpenDocument: ObservableObject, Identifiable {
         pendingSave?.cancel()
         pendingSave = nil
         guard hasUnsavedChanges || force, let url else { return }
-        guard let data = ReplaceLinks.standardData(of: editor.document) else {
+        guard let data = fileData() else {
             saveError = "The document couldn't be converted to PDF data."
             return
         }
         do {
             try Self.write(data, to: url)
+            didWrite(data)
             stamp = FileStamp(url)
             changedOnDisk = false
             isEdited = false
@@ -301,6 +311,28 @@ final class OpenDocument: ObservableObject, Identifiable {
             protectsSignatures = false
         } catch {
             saveError = error.localizedDescription
+        }
+    }
+
+    /// The document as a file: the file it was read from with the changes added at its
+    /// end (see `FileBridge`), or else PDFKit's copy of it, written anew. nil if PDFKit
+    /// can't write it.
+    private func fileData() -> Data? {
+        FileBridge.fileData(of: editor.document, bridge: ReadingSettings.savesUpdates ? bridge : nil)?.data
+    }
+
+    /// `data` was written as the document's file: later saves build on it (also when
+    /// this one was PDFKit's, which lists annotations as PDFKit reads them).
+    private func didWrite(_ data: Data) {
+        do {
+            if let bridge {
+                try bridge.didSave(data, document: editor.document)
+            } else {
+                bridge = try FileBridge(data: data, document: editor.document)
+            }
+        } catch {
+            FileBridge.log.notice("Later saves will be whole: \(error.localizedDescription, privacy: .public)")
+            self.bridge = nil
         }
     }
 
@@ -324,7 +356,7 @@ final class OpenDocument: ObservableObject, Identifiable {
     /// saves go there; the old file is left as it was).
     func save(as newURL: URL) {
         if let url, newURL.standardizedFileURL == url.standardizedFileURL { return writeChanges(force: true) }
-        guard let data = ReplaceLinks.standardData(of: editor.document) else {
+        guard let data = fileData() else {
             saveError = "The document couldn't be converted to PDF data."
             return
         }
@@ -334,6 +366,7 @@ final class OpenDocument: ObservableObject, Identifiable {
             saveError = error.localizedDescription
             return
         }
+        didWrite(data)
         pendingSave?.cancel()
         // The save panel gave access to the new file; the old one isn't needed any more.
         if scopedAccess { url?.stopAccessingSecurityScopedResource() }
@@ -353,7 +386,7 @@ final class OpenDocument: ObservableObject, Identifiable {
     /// File ▸ Save a Copy…: writes the document to `copyURL`. It stays with its own
     /// file, unsaved changes included. Returns an error message if that failed.
     func saveCopy(to copyURL: URL) -> String? {
-        guard let data = ReplaceLinks.standardData(of: editor.document) else {
+        guard let data = fileData() else {
             return "The document couldn't be converted to PDF data."
         }
         do {

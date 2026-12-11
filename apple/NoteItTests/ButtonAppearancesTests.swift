@@ -61,7 +61,7 @@ final class ButtonAppearancesTests: XCTestCase {
 
     /// The buttons in `data`: each with its form's drawings for on and off, the one chosen
     /// on, the values names, and every radio button drawn by PDFKit once opened again.
-    private static func check(_ data: Data, chosen: String, file: StaticString = #filePath, line: UInt = #line) throws {
+    static func check(_ data: Data, chosen: String, file: StaticString = #filePath, line: UInt = #line) throws {
         let pdf = try XCTUnwrap(CGDataProvider(data: data as CFData).flatMap(CGPDFDocument.init))
         let widgets = try annotations(of: pdf)
         var radios = 0

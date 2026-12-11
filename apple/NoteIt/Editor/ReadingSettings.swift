@@ -115,6 +115,7 @@ enum ReadingSettings {
     static let pageLayoutKey = "pageLayout"
     static let autosaveKey = "saveAutomatically"
     static let autoReloadKey = "reloadAutomatically"
+    static let savesUpdatesKey = "saveChangesAsUpdates"
 
     static let magnifications: [Double] = [1.5, 2, 3, 4]
 
@@ -139,5 +140,11 @@ enum ReadingSettings {
     /// in it. Off (the default): a bar asks first.
     static var autoReload: Bool {
         UserDefaults.standard.bool(forKey: autoReloadKey)
+    }
+
+    /// Saves add the changes at the end of the file, keeping its bytes (`FileBridge`). On
+    /// (the default); off, the whole file is written anew through PDFKit, as before.
+    static var savesUpdates: Bool {
+        UserDefaults.standard.object(forKey: savesUpdatesKey) as? Bool ?? true
     }
 }
