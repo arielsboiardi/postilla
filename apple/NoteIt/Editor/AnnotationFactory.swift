@@ -133,9 +133,10 @@ enum AnnotationFactory {
         return gap < 1.2 * max(a.height, b.height)
     }
 
-    /// A sticky note centred on `point` (page coordinates).
+    /// A sticky note centred on `point` (page coordinates). 24 points: PDFKit reads a
+    /// smaller note as 24 points, so it would look bigger once its file is opened again.
     static func note(at point: CGPoint, color: PlatformColor) -> PDFAnnotation {
-        let size: CGFloat = 22
+        let size: CGFloat = 24
         let bounds = CGRect(x: point.x - size / 2, y: point.y - size / 2, width: size, height: size)
         let annotation = PDFAnnotation(bounds: bounds, forType: .text, withProperties: nil)
         annotation.iconType = .note
