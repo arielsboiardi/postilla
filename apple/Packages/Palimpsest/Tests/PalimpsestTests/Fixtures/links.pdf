@@ -1,0 +1,89 @@
+%PDF-1.7
+%‚„œ”
+1 0 obj
+<</Type /Catalog /Pages 2 0 R /Names <</Dests 20 0 R>> /Outlines 30 0 R>>
+endobj
+2 0 obj
+<</Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 /MediaBox [0 0 612 792] /Resources <</Font <</F1 9 0 R>>>>>>
+endobj
+3 0 obj
+<</Type /Page /Parent 2 0 R /Contents 6 0 R /Annots [10 0 R 11 0 R]>>
+endobj
+4 0 obj
+<</Type /Page /Parent 2 0 R /Contents 7 0 R>>
+endobj
+5 0 obj
+<</Type /Page /Parent 2 0 R /Contents 8 0 R>>
+endobj
+6 0 obj
+<< /Length 58>>
+stream
+BT /F1 24 Tf 72 700 Td (Links: to page 2, to page 3) Tj ET
+endstream
+endobj
+7 0 obj
+<< /Length 37>>
+stream
+BT /F1 24 Tf 72 700 Td (Page 2) Tj ET
+endstream
+endobj
+8 0 obj
+<< /Length 37>>
+stream
+BT /F1 24 Tf 72 700 Td (Page 3) Tj ET
+endstream
+endobj
+9 0 obj
+<</Type /Font /Subtype /Type1 /BaseFont /Helvetica>>
+endobj
+10 0 obj
+<</Type /Annot /Subtype /Link /Rect [72 690 200 720] /Border [0 0 0] /Dest [4 0 R /XYZ null null null] /P 3 0 R>>
+endobj
+11 0 obj
+<</Type /Annot /Subtype /Link /Rect [220 690 400 720] /Border [0 0 0] /A <</S /GoTo /D (third)>> /P 3 0 R>>
+endobj
+20 0 obj
+<</Names [(third) [5 0 R /Fit]]>>
+endobj
+30 0 obj
+<</Type /Outlines /First 31 0 R /Last 33 0 R /Count 3>>
+endobj
+31 0 obj
+<</Title (One) /Parent 30 0 R /Next 32 0 R /Dest [3 0 R /Fit]>>
+endobj
+32 0 obj
+<</Title (Two) /Parent 30 0 R /Prev 31 0 R /Next 33 0 R /Dest [4 0 R /Fit]>>
+endobj
+33 0 obj
+<</Title (Three) /Parent 30 0 R /Prev 32 0 R /A <</S /GoTo /D (third)>>>>
+endobj
+34 0 obj
+<</Title (Palimpsest test) /Author (NoteIt tests) /Producer (palimpsest-fixtures) /CreationDate (D:20261201120000Z)>>
+endobj
+xref
+0 12
+0000000000 65535 f
+0000000015 00000 n
+0000000104 00000 n
+0000000230 00000 n
+0000000315 00000 n
+0000000376 00000 n
+0000000437 00000 n
+0000000544 00000 n
+0000000630 00000 n
+0000000716 00000 n
+0000000784 00000 n
+0000000914 00000 n
+20 1
+0000001038 00000 n
+30 5
+0000001088 00000 n
+0000001160 00000 n
+0000001240 00000 n
+0000001333 00000 n
+0000001423 00000 n
+trailer
+<</Size 35 /Root 1 0 R /Info 34 0 R /ID [<0123456789ABCDEF0123456789ABCDEF> <0123456789ABCDEF0123456789ABCDEF>]>>
+startxref
+1557
+%%EOF

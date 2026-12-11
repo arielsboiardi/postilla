@@ -1,0 +1,61 @@
+%PDF-1.6
+%‚„œ”
+1 0 obj
+<</Type /Catalog /Pages 2 0 R>>
+endobj
+2 0 obj
+<</Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792]>>
+endobj
+3 0 obj
+<</Type /Page /Parent 2 0 R /Resources <</Font <</F1 5 0 R>>>> /Contents 4 0 R /Annots 6 0 R>>
+endobj
+4 0 obj
+<< /Length 48>>
+stream
+BT /F1 24 Tf 72 700 Td (Replace this word) Tj ET
+endstream
+endobj
+5 0 obj
+<</Type /Font /Subtype /Type1 /BaseFont /Helvetica>>
+endobj
+6 0 obj
+[7 0 R 8 0 R 9 0 R 10 0 R 11 0 R]
+endobj
+7 0 obj
+<</Type /Annot /Subtype /Text /Rect [400 700 424 724] /Contents (Question) /T (NoteIt tests) /NM (q) /P 3 0 R /Popup 8 0 R>>
+endobj
+8 0 obj
+<</Type /Annot /Subtype /Popup /Rect [430 600 600 700] /Parent 7 0 R>>
+endobj
+9 0 obj
+<</Type /Annot /Subtype /Text /Rect [400 700 424 724] /Contents (Answer) /T (NoteIt tests) /NM (a) /IRT 7 0 R /RT /R /P 3 0 R>>
+endobj
+10 0 obj
+<</Type /Annot /Subtype /Caret /Rect [228 695 240 705] /C [0 0 1] /NM (caret-1) /IT /Replace /Contents (word) /P 3 0 R>>
+endobj
+11 0 obj
+<</Type /Annot /Subtype /StrikeOut /Rect [180 695 230 725] /QuadPoints [180 725 230 725 180 695 230 695] /C [0 0 1] /NM (strike-1) /IRT 10 0 R /RT /Group /IT /StrikeOutTextEdit /P 3 0 R>>
+endobj
+12 0 obj
+<</Title (Palimpsest test) /Author (NoteIt tests) /Producer (palimpsest-fixtures) /CreationDate (D:20261201120000Z)>>
+endobj
+xref
+0 13
+0000000000 65535 f
+0000000015 00000 n
+0000000062 00000 n
+0000000141 00000 n
+0000000251 00000 n
+0000000348 00000 n
+0000000416 00000 n
+0000000465 00000 n
+0000000605 00000 n
+0000000691 00000 n
+0000000834 00000 n
+0000000971 00000 n
+0000001175 00000 n
+trailer
+<</Size 13 /Root 1 0 R /Info 12 0 R /ID [<0123456789ABCDEF0123456789ABCDEF> <0123456789ABCDEF0123456789ABCDEF>]>>
+startxref
+1309
+%%EOF

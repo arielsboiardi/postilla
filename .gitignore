@@ -11,3 +11,7 @@ apple/Config/Local.xcconfig
 apple/TestData/Output/
 # What the desktop app's export tests exported
 desktop/tests/output/
+# What Palimpsest's tests wrote (see apple/Packages/Palimpsest/Tests/PalimpsestTests/Fixtures/README.md)
+apple/Packages/Palimpsest/Tests/Output/
+apple/Packages/Palimpsest/.build/
+apple/Packages/Palimpsest/.swiftpm/

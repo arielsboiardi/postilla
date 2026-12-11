@@ -1,0 +1,261 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// A file and the changes made to it.
+
+import Foundation
+
+/// Something objects can be read from: a file as it is, or a document with its changes.
+public protocol ObjectSource: AnyObject {
+    func object(_ id: ObjectID) -> PDFObject
+    var trailer: PDFDictionary { get }
+}
+
+extension ObjectSource {
+    /// `object` itself, or the object it refers to.
+    public func resolve(_ object: PDFObject) -> PDFObject {
+        var current = object
+        var seen = 0
+        while case .reference(let id) = current, seen < 32 {
+            current = self.object(id)
+            seen += 1
+        }
+        if case .reference = current { return .null }
+        return current
+    }
+
+    /// The value for `key` in `dictionary`, resolved.
+    public func value(_ key: PDFName, in dictionary: PDFDictionary) -> PDFObject? {
+        guard let value = dictionary[key] else { return nil }
+        let resolved = resolve(value)
+        return resolved.isNull ? nil : resolved
+    }
+
+    /// The catalog (7.7.2).
+    public var catalogID: ObjectID? { trailer.reference("Root") }
+}
+
+extension PDFFile: ObjectSource {}
+
+/// A PDF file and the changes made to it, which are written as an incremental update
+/// (`savedData()`), or with the rest of the file as a new one (`rewrittenData()`).
+///
+/// Every change goes through `set`, `add` or `free`; the helpers (pages, annotations,
+/// forms, page edits) are built on those. Not thread-safe: use one document from one
+/// thread at a time.
+public final class Document: ObjectSource {
+    /// The file the document was read from; nil for a new document.
+    public let file: PDFFile?
+    /// Objects changed or added, by number.
+    private(set) var changed: [Int: (generation: Int, object: PDFObject)] = [:]
+    /// Objects freed, by number, with the generation they had.
+    private(set) var freed: [Int: Int] = [:]
+    /// Trailer entries set here (/Root of a new document, /Info).
+    var trailerChanges: [PDFName: PDFObject] = [:]
+    private(set) var nextNumber: Int
+    private var pageCache: [ObjectID]?
+
+    public init(file: PDFFile) {
+        self.file = file
+        nextNumber = max(1, file.size)
+    }
+
+    public convenience init(data: Data) throws {
+        try self.init(file: PDFFile(data: data))
+    }
+
+    /// A new, empty document: a catalog and a page tree with no pages. It can only be
+    /// written with `rewrittenData()`.
+    public init() {
+        file = nil
+        nextNumber = 1
+        let pages = add(.dictionary(["Type": .name("Pages"), "Kids": .array([]), "Count": .integer(0)]))
+        let catalog = add(.dictionary(["Type": .name("Catalog"), "Pages": .reference(pages)]))
+        trailerChanges["Root"] = .reference(catalog)
+    }
+
+    /// The trailer, with the changes made here.
+    public var trailer: PDFDictionary {
+        var t = file?.trailer ?? [:]
+        for (key, value) in trailerChanges { t[key] = value }
+        return t
+    }
+
+    public var isEncrypted: Bool { file?.isEncrypted ?? false }
+
+    /// Object `id`'s value with the changes made here; null if there's no such object.
+    public func object(_ id: ObjectID) -> PDFObject {
+        if let c = changed[id.number] { return c.object }
+        if freed[id.number] != nil { return .null }
+        return file?.object(number: id.number) ?? .null
+    }
+
+    /// The generation object `number` has now.
+    public func generation(of number: Int) -> Int {
+        if let c = changed[number] { return c.generation }
+        return file?.generation(of: number) ?? 0
+    }
+
+    /// The reference to object `number`, with its generation.
+    public func reference(to number: Int) -> ObjectID { ObjectID(number, generation(of: number)) }
+
+    /// Whether `id` names an object that exists (not freed, not missing).
+    public func exists(_ id: ObjectID) -> Bool {
+        if changed[id.number] != nil { return true }
+        if freed[id.number] != nil { return false }
+        guard let entry = file?.entry(id.number) else { return false }
+        if case .free = entry { return false }
+        return true
+    }
+
+    /// Replaces object `id`'s value.
+    public func set(_ id: ObjectID, to object: PDFObject) {
+        freed[id.number] = nil
+        changed[id.number] = (changed[id.number]?.generation ?? file?.generation(of: id.number) ?? id.generation, object)
+        pageCache = nil
+    }
+
+    /// Adds a new object and returns its reference. Numbers are never reused: they follow
+    /// the file's /Size.
+    @discardableResult
+    public func add(_ object: PDFObject) -> ObjectID {
+        let id = ObjectID(nextNumber, 0)
+        nextNumber += 1
+        changed[id.number] = (0, object)
+        pageCache = nil
+        return id
+    }
+
+    /// Deletes object `id`: it becomes a free entry, with its generation raised by one.
+    /// An object added here and never written is simply dropped.
+    public func free(_ id: ObjectID) {
+        let wasInFile = file?.entry(id.number).map { if case .free = $0 { return false } else { return true } } ?? false
+        changed[id.number] = nil
+        if wasInFile { freed[id.number] = file?.generation(of: id.number) ?? 0 }
+        pageCache = nil
+    }
+
+    /// Whether anything was changed.
+    public var hasChanges: Bool { !changed.isEmpty || !freed.isEmpty || !trailerChanges.isEmpty }
+
+    // MARK: Page list (cached between changes)
+
+    var cachedPageIDs: [ObjectID]? {
+        get { pageCache }
+        set { pageCache = newValue }
+    }
+
+    // MARK: Saving
+
+    /// The bytes to append to the file: changed and new objects, a cross-reference section
+    /// of the kind the file's last one is, and a trailer pointing back at it (7.5.6).
+    public func incrementalUpdate() throws -> Data {
+        guard let file else { throw PalimpsestError.refused("a new document has no file to update: use rewrittenData()") }
+        if file.isEncrypted { throw PalimpsestError.encrypted }
+        return Data(IncrementalWriter(document: self, file: file).write())
+    }
+
+    /// The file's bytes followed by `incrementalUpdate()`, checked by reading them back.
+    /// A new document is written whole.
+    public func savedData() throws -> Data {
+        guard let file else { return try rewrittenData() }
+        guard hasChanges else { return file.data }
+        var data = file.data
+        data.append(try incrementalUpdate())
+        try verify(data)
+        return data
+    }
+
+    /// A new file holding only the objects reachable from the catalog and /Info,
+    /// renumbered from 1, with one classic cross-reference table.
+    public func rewrittenData() throws -> Data {
+        if isEncrypted { throw PalimpsestError.encrypted }
+        let data = Data(Rewriter(source: self, version: file?.headerVersion ?? "1.7").write())
+        _ = try check(data, expectingPages: try pageCount)
+        return data
+    }
+
+    /// Reads `data` back: every changed object must read back as written and every freed
+    /// one as free, and the page count must be the document's.
+    private func verify(_ data: Data) throws {
+        let reread = try check(data, expectingPages: try pageCount)
+        for (number, change) in changed {
+            let back = reread.object(number: number)
+            guard Serializer.bytes(of: back) == Serializer.bytes(of: change.object) else {
+                throw PalimpsestError.verificationFailed("object \(number) reads back differently")
+            }
+        }
+        for number in freed.keys where !reread.object(number: number).isNull {
+            throw PalimpsestError.verificationFailed("object \(number) is still in use")
+        }
+    }
+
+    private func check(_ data: Data, expectingPages pages: Int) throws -> PDFFile {
+        let reread: PDFFile
+        do { reread = try PDFFile(data: data) } catch {
+            throw PalimpsestError.verificationFailed("unreadable: \(error)")
+        }
+        guard !reread.wasRepaired else { throw PalimpsestError.verificationFailed("its cross-reference is damaged") }
+        let count = try Document(file: reread).pageCount
+        guard count == pages else {
+            throw PalimpsestError.verificationFailed("\(count) pages instead of \(pages)")
+        }
+        return reread
+    }
+
+    // MARK: Writing helpers
+
+    /// Changed and added objects, by number.
+    var changedObjects: [(ObjectID, PDFObject)] {
+        changed.keys.sorted().map { (ObjectID($0, changed[$0]!.generation), changed[$0]!.object) }
+    }
+
+    var freedObjects: [(number: Int, generation: Int)] {
+        freed.keys.sorted().map { ($0, freed[$0]!) }
+    }
+
+    /// A number for an object only the writer adds (the cross-reference stream).
+    func reserveNumber() -> Int {
+        defer { nextNumber += 1 }
+        return nextNumber
+    }
+
+    var size: Int { nextNumber }
+
+    // MARK: Metadata
+
+    /// Sets /ModDate in /Info (creating /Info if there is none) and xmp:ModifyDate and
+    /// xmp:MetadataDate in the catalog's XMP metadata, if it has any that can be read
+    /// (14.3).
+    public func setModificationDate(_ date: Date) {
+        let stamp = PDFObject.date(date)
+        if let infoID = trailer.reference("Info"), var info = object(infoID).dictionaryValue {
+            info["ModDate"] = stamp
+            set(infoID, to: .dictionary(info))
+        } else {
+            var info = trailer["Info"]?.dictionaryValue ?? [:]
+            info["ModDate"] = stamp
+            trailerChanges["Info"] = .reference(add(.dictionary(info)))
+        }
+        guard let catalogID, let catalog = object(catalogID).dictionaryValue,
+              let metadataID = catalog.reference("Metadata"),
+              case .stream(var metadata) = object(metadataID), metadata.canDecode,
+              let decoded = try? metadata.decodedData(),
+              var xml = String(data: decoded, encoding: .utf8) else { return }
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        formatter.timeZone = .current
+        let iso = formatter.string(from: date)
+        var touched = false
+        for key in ["xmp:ModifyDate", "xmp:MetadataDate"] {
+            for pattern in ["(<\(key)>)[^<]*(</\(key)>)", "(\(key)=\")[^\"]*(\")"] {
+                let replaced = xml.replacingOccurrences(of: pattern, with: "$1\(iso)$2", options: .regularExpression)
+                if replaced != xml { xml = replaced; touched = true }
+            }
+        }
+        guard touched else { return }
+        metadata.dictionary["Filter"] = nil
+        metadata.dictionary["DecodeParms"] = nil
+        metadata.encodedData = Data(xml.utf8)
+        set(metadataID, to: .stream(metadata))
+    }
+}

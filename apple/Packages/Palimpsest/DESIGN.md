@@ -1,0 +1,674 @@
+# Palimpsest: design
+
+Palimpsest is NoteIt's own library for changing PDF files. It writes every change as an
+**incremental update** (ISO 32000-2, 7.5.6): the file's original bytes stay as they are,
+and changed and new objects are appended after them, with a new cross-reference section
+and a trailer whose /Prev points to the one before. A palimpsest is a page written over
+without the old writing being erased.
+
+Status: milestones 0–7 are built, on branch `palimpsest` (see "What is built" below).
+The Mac app saves through Palimpsest, behind a setting that is on by default. Encryption
+(milestone 8) is next.
+
+| Decision | Choice |
+|---|---|
+| Name | Palimpsest (Swift module `Palimpsest`) |
+| Where | A local Swift package in NoteIt at `apple/Packages/Palimpsest`, moved to its own repository later (at 1.0 at the earliest) |
+| Licence | GPLv3, like NoteIt. Contributions come under NoteIt's CLA. Each file carries an `SPDX-License-Identifier: GPL-3.0-or-later` line. |
+| Dependencies | Foundation, plus Apple's Compression framework for Flate. No PDFium, MuPDF or QPDF. |
+| v1 includes | reading every non-encrypted file layout, incremental writes, annotations, fill-only form fields, page edits, full rewrite |
+| v1 leaves out | encrypted files (Palimpsest refuses them, and NoteIt saves them the old way) |
+
+## What is built
+
+About 3,500 lines in `Sources/Palimpsest`, and 1,500 of tests and fixture maker. `swift
+test` runs 56 tests, which check every saved file with Palimpsest, mutool, Core
+Graphics and PDFKit, and compare page renders before and after. NoteIt's bridge
+(`apple/NoteIt/Editor/FileBridge.swift`, about 310 lines) has 8 tests of its own
+(`apple/NoteItTests/IncrementalSaveTests.swift`).
+
+| File | What it does |
+|---|---|
+| `Object.swift`, `PDFDocEncoding.swift` | The object model, text and date strings, errors |
+| `Parser.swift`, `Serializer.swift`, `Filters.swift` | Reading and writing PDF syntax; Flate with PNG and TIFF predictors |
+| `PDFFile.swift` | The reader: classic, stream and hybrid sections, /Prev chains, object streams, the repair scan |
+| `Document.swift`, `Writers.swift` | Changes (`set`, `add`, `free`), the incremental writer, the full rewrite, the check after writing, /ModDate and XMP dates |
+| `Pages.swift`, `Annotations.swift`, `Appearance.swift` | Pages and inheritance; annotations, builders and removal; importing appearances |
+| `Forms.swift` | The field tree, `setValue`, widget appearances, signature information |
+| `PageEdits.swift` | Rotating, removing, moving, reordering and importing pages; dangling outline items |
+| `EditedCopy.swift` | `adoptEdits(from:pages:)`: taking an editor's changes from a copy another library wrote (NoteIt's bridge) |
+
+Where the code differs from the draft above:
+
+- Rectangles and matrices are Core Graphics types (`CGRect`, `CGAffineTransform`).
+  `Annotation.id` is optional, and nil for an annotation that hasn't been added. The
+  modification date is set with `setModified(_:)`.
+- `movePages(at:to:)` takes the destination as an index among the pages that *aren't*
+  moved, as NoteIt's page sidebar does. `setPageOrder(_:)` takes a whole new order.
+- Every page edit rebuilds the tree as one flat root node, including inserting pages.
+- `danglingDestinations()` lists outline items only, not named destinations.
+- `Document.changePermission` gives the lowest /DocMDP permission of the signatures.
+- When importing pages, every annotation on pages that aren't imported is left behind,
+  not only widgets. This avoids orphan replies.
+- `Appearance.form(bbox:content:resources:in:)` makes an appearance from content
+  operators directly, for simple ones such as a text field's value.
+
+## Why
+
+PDFKit (macOS 27.2) rewrites the whole file when it saves, and damages what it doesn't
+model. NoteIt has about 1,600 lines that repair PDFKit's output after the fact:
+link destinations (`LinkTargets`), Replace marks' /IRT, /RT and /NM (`ReplaceLinks`), and
+checkbox and radio button appearance dictionaries (`ButtonAppearances`, PR #25). Each
+one is a patch on bytes that should never have been changed. If NoteIt writes only the
+objects it changed, every object it didn't touch stays exactly as its author wrote it.
+That includes objects NoteIt doesn't understand.
+
+Incremental updates also keep **digital signatures valid** (12.8): the signed byte range
+is never rewritten. A file with a signature that doesn't forbid changes (see /DocMDP
+under "Signed files" below) no longer has to be held back from autosave.
+
+## Scope
+
+In v1:
+
+- **Reading**: classic cross-reference tables, cross-reference streams, hybrid files
+  (/XRefStm), object streams, a chain of earlier updates (/Prev), and a repair scan for
+  files whose cross-reference is missing or wrong.
+- **Object model and serializer**: every PDF object type, written back in a canonical
+  form.
+- **Incremental writer**: changed, new and freed objects appended in a new section of
+  the same kind as the file's last one.
+- **Document layer**:
+  - the page tree, with inherited attributes;
+  - annotations: add, change, delete, and reply links (/IRT, /RT, /Popup);
+  - appearance streams imported from a one-page PDF (NoteIt's drawing);
+  - AcroForm fields, fill-only: text, checkbox, radio and choice values, /AS, and the
+    field tree;
+  - page edits: rotate, delete, reorder, and insert pages copied from another PDF.
+- **Full rewrite**: a new file holding only the objects reachable from the catalog, for
+  untitled documents built from other files' pages, and for an optional "Save compacted".
+
+Not goals (v1 or later):
+
+- **Drawing or rendering.** Palimpsest never draws. PDFKit keeps displaying pages, and
+  the app draws appearances with Core Graphics (see "How NoteIt uses it").
+- **Content stream editing.** Page content is copied byte for byte. It is never parsed,
+  except to say which resources a Form XObject uses.
+- **Creating form fields or signatures.** Forms are fill-only. Visible signatures stay
+  what they are today: an ink or stamp annotation, not a /Sig field.
+- **Fonts, text layout and text extraction.**
+- **Linearized output.** An incremental update ends a file's linearization, as the
+  standard expects. Readers then fall back to the full cross-reference (Annex F).
+
+v1 limits:
+
+- **Encrypted files** (a trailer with /Encrypt) open read-only. Palimpsest throws
+  `PalimpsestError.encrypted` from any write, and NoteIt saves them through PDFKit with
+  its present repairs. Adding encryption (RC4 and AES, security handlers R2–R6, empty
+  user password) is milestone 8.
+- **Free object numbers** are never reused: new objects are numbered from the trailer's
+  /Size. This is allowed, and the file grows only by the size of a few entries.
+- **Flate is the only filter Palimpsest decodes**, with PNG and TIFF predictors. Only
+  object streams and cross-reference streams are ever decoded. Streams in any other
+  filter are copied as they are, never decoded.
+- **The file's header version is never changed.** If a write needs a later version
+  (for example a cross-reference stream in a file that declares 1.4), /Version is set
+  in the catalog (7.7.2), as an update is allowed to do.
+- **Apple platforms only** for now (Compression framework). Linux would need system zlib
+  behind the same inflate/deflate functions.
+
+## Layers
+
+```
+ NoteIt (PDFKit display, bookkeeping, Core Graphics appearances)
+   │
+   ▼
+ Document layer   Document, Page, Annotation, FormField, PageImporter, Appearance
+   │
+   ▼
+ Edits            what's changed: set / add / free objects, on top of the file
+   │
+   ├──► IncrementalWriter   original bytes + new section + trailer
+   └──► RewriteWriter       a whole new file
+   │
+   ▼
+ Reader           cross-reference chain, object streams, repair scan
+   │
+   ▼
+ Object model     PDFObject, Lexer/Parser, Serializer, Flate
+```
+
+### 1. Object model, parser and serializer (7.2, 7.3)
+
+```swift
+public struct ObjectID: Hashable, Sendable { public var number: Int; public var generation: Int }
+
+public enum PDFObject: Hashable, Sendable {
+    case null
+    case bool(Bool)
+    case integer(Int)
+    case real(Double)
+    case string(PDFString)          // the bytes, and whether it was written as hex
+    case name(PDFName)              // the bytes, after #xx decoding
+    case array([PDFObject])
+    case dictionary(PDFDictionary)
+    case stream(PDFStream)          // only as an indirect object's value
+    case reference(ObjectID)
+}
+
+public struct PDFDictionary: Hashable, Sendable {
+    // Keeps the file's key order, so written objects are easy to diff.
+    public subscript(key: PDFName) -> PDFObject? { get set }
+}
+
+public struct PDFStream: Hashable, Sendable {
+    public var dictionary: PDFDictionary   // /Length is written by the serializer
+    public var encodedData: Data           // as in the file; never decoded unless asked
+    public func decodedData() throws -> Data
+}
+```
+
+- A **lexer** works on raw bytes (`Data`), not on Latin-1 strings. NoteIt's present code
+  uses `String(…, encoding: .isoLatin1)` and regular expressions, which break on binary
+  stream data.
+- The **parser** follows 7.3 exactly. That covers nested string parentheses and escapes,
+  `#xx` in names, `-.5` and `4.` numbers, and comments. Parsing is limited to a depth of 64.
+- A stream's length comes from /Length. If /Length is an indirect reference, it is
+  resolved. If it's wrong, the parser looks for `endstream` instead, like most readers
+  do, and records a warning.
+- The **serializer** writes integers as integers and reals with at most 6 decimals,
+  without an exponent (7.3.3). Strings are written literal or hex, as they came. Names
+  are escaped with `#xx`. Its output parses back to an equal object (a round-trip test
+  checks this).
+- `PDFString` has `textValue`, which reads a text string as UTF-16BE with a byte-order
+  mark, UTF-8 with a byte-order mark (new in PDF 2.0), or PDFDocEncoding (7.9.2.2).
+  `PDFString(text:)` writes PDFDocEncoding when it can and UTF-16BE otherwise.
+
+### 2. Reader (7.5)
+
+```swift
+public final class PDFFile {
+    public init(data: Data) throws           // reads the trailer chain, not the objects
+    public let data: Data                     // the original bytes, never changed
+    public var trailer: PDFDictionary { get } // the newest trailer, merged as 7.5.6 says
+    public var isEncrypted: Bool { get }
+    public var wasRepaired: Bool { get }      // the cross-reference had to be rebuilt
+    public var lastSectionKind: SectionKind { get }   // .table, .stream, or .hybrid
+    public func object(_ id: ObjectID) throws -> PDFObject   // parsed lazily, cached
+    public func resolve(_ object: PDFObject) throws -> PDFObject
+}
+```
+
+- It reads `startxref`, then each section and trailer back through /Prev. A newer
+  entry overrides an older one. In hybrid files, the /XRefStm entries are applied
+  before the table's own (7.5.8.4). A /Prev loop ends the chain, so it can't hang.
+- **Object streams** (7.5.7) are decoded when one of their objects is first asked for,
+  then cached. An object in an object stream is never a stream and has generation 0.
+- **Cross-reference streams** (7.5.8): /W, /Index, and type 0, 1 and 2 entries. Their
+  data is Flate with a PNG predictor.
+- **Repair scan.** It runs when `startxref` is missing or out of range, or when an entry
+  doesn't point at `n g obj`. It scans the whole file for `n g obj` and keeps the last
+  one of each number. It finds the trailer (`trailer` or an /XRef stream) with /Root,
+  and if there is none it uses the first object whose /Type is /Catalog. It also scans
+  the object streams it finds.
+- Every offset and length is checked against the data. A bad file gives an error,
+  never a crash or an endless loop. The fuzz test in the test plan checks this.
+
+### 3. Edits and writers (7.5.4–7.5.8)
+
+```swift
+public final class Document {
+    public let file: PDFFile
+    public func object(_ id: ObjectID) throws -> PDFObject   // the edited value if there is one
+    public func set(_ id: ObjectID, to object: PDFObject)     // replace an existing object
+    public func add(_ object: PDFObject) -> ObjectID          // a new number from /Size on
+    public func free(_ id: ObjectID)                          // delete an object
+    public var hasChanges: Bool { get }
+
+    public func incrementalUpdate() throws -> Data   // only the bytes to append
+    public func savedData() throws -> Data           // file.data + incrementalUpdate()
+    public func rewrittenData() throws -> Data       // a new file, objects renumbered
+}
+```
+
+**The incremental writer** appends the following after the original bytes, starting
+with a line break if the file doesn't end with one:
+
+1. each changed or new object as `n g obj … endobj`, at its own offset. Objects are
+   never put in an object stream, so that any reader can find them;
+2. a new section of the same kind as the file's last one:
+   - **classic table or hybrid file**: a classic `xref` table with one subsection per
+     run of consecutive numbers, and a `trailer` with /Size, /Root, /Info, /ID and
+     /Prev pointing at the last section's start. In a hybrid file the old /XRefStm is
+     still reached through /Prev, so it is not copied.
+   - **cross-reference stream**: an object of /Type /XRef with /W [1 n 2] (n wide enough
+     for the largest offset), /Index, /Prev and the trailer keys. It is Flate-compressed
+     without a predictor and lists its own entry, as 7.5.8.3 requires.
+3. `startxref`, the section's offset, and `%%EOF`.
+
+Rules the writer follows:
+
+- **Freed objects**: entry type `f`, with the generation raised by one (7.5.4). The
+  section rewrites object 0's entry so that the free list stays linked through the
+  freed numbers.
+- **/ID** (14.4): the first string stays the same. The second is new for each save (an
+  MD5 of the time, the file's length and the new section). If the file has no /ID,
+  both strings are created.
+- **/Info**: `/ModDate` is only changed if the app asks
+  (`document.setModificationDate(_:)`), which also updates the XMP `xmp:ModifyDate` if
+  there is a /Metadata stream. NoteIt asks for it on every save.
+- **A repaired file** (`wasRepaired`): the new section lists **every** object in use,
+  at the offsets the scan found, and has no /Prev. Readers then never use the broken
+  section. The original bytes are still kept.
+- **Checking.** Before `savedData()` returns, it parses the result again from its own
+  `startxref`. It checks that every changed object reads back equal and that the page
+  count hasn't changed, and otherwise it throws. NoteIt never writes a file that fails
+  this check.
+
+**The full rewrite** starts at the trailer's /Root and /Info, follows every reference,
+and renumbers the objects it reaches from 1. It writes a `%PDF-1.7` header (or the
+source's version, if later) followed by a binary comment, the objects, and one classic
+table. It keeps streams as they are encoded and sets a new /ID. Object streams in the
+output are a later option.
+
+### 4. Document layer (7.7, 12.5, 12.7)
+
+The document layer is a set of helpers on top of `Document`. Each one only reads and
+sets objects through `object` and `set`, `add` and `free`. An app that needs something
+the helpers don't offer can always work with the dictionaries directly.
+
+```swift
+extension Document {
+    public var catalog: PDFDictionary { get throws }
+    public var pageCount: Int { get throws }
+    public func page(at index: Int) throws -> Page
+    public var pages: [Page] { get throws }
+    public var acroForm: AcroForm? { get throws }
+    public var signatures: [SignatureInfo] { get throws }   // read-only, see "Signed files"
+}
+
+public struct Page {
+    public let id: ObjectID
+    public var dictionary: PDFDictionary { get throws }
+    // Inherited attributes (7.7.3.4): /Resources, /MediaBox, /CropBox, /Rotate
+    public func inherited(_ key: PDFName) throws -> PDFObject?
+    public var annotationIDs: [ObjectID] { get throws }      // /Annots, which may be a reference
+    public func annotation(_ id: ObjectID) throws -> Annotation
+
+    public func addAnnotation(_ dictionary: PDFDictionary) throws -> ObjectID  // sets /P, appends to /Annots
+    public func setAnnotation(_ id: ObjectID, to dictionary: PDFDictionary) throws
+    public func removeAnnotation(_ id: ObjectID, options: RemoveOptions = .withPopup) throws
+}
+
+public struct Annotation {
+    public var id: ObjectID?           // nil until it's added to a page
+    public var dictionary: PDFDictionary
+    public var subtype: PDFName?
+    public var rect: CGRect
+    public var name: String?           // /NM
+    public var replyTo: ObjectID?      // /IRT
+}
+```
+
+Notes on the annotation helpers:
+
+- `addAnnotation` writes the new annotation object and a new version of the page, or of
+  its /Annots array if /Annots is an indirect array. It sets /P on the annotation, and
+  /NM if the dictionary has none (a UUID), because /NM is how replies and NoteIt's
+  bookkeeping find an annotation again.
+- `removeAnnotation` takes the annotation out of /Annots and frees it. With
+  `.withPopup` it removes the annotation's /Popup the same way. Replies (/IRT) are left
+  alone unless `.withReplies` is passed. Palimpsest refuses to remove a widget, because
+  forms are fill-only.
+- `Annotation` builders for the subtypes NoteIt writes: Text, FreeText, Highlight,
+  Underline, StrikeOut, Squiggly, Caret, Ink, Square, Stamp, Popup. Each one fills in
+  the keys 12.5.6 requires. Any other subtype can be written as a plain dictionary.
+
+**Appearances (12.5.5, 8.10).** An `Appearance` is a Form XObject, and Palimpsest makes
+one from page 1 of a separate small PDF:
+
+```swift
+public struct Appearance {
+    /// Page `index` of `pdf` as a Form XObject: its content stream, its /Resources and
+    /// every object they need, copied into `document`. /BBox is the page's /CropBox.
+    public static func importing(page index: Int = 0, of pdf: Data, into document: Document,
+                                 matrix: CGAffineTransform = .identity) throws -> ObjectID
+}
+
+extension Annotation {
+    public mutating func setAppearance(normal: ObjectID, rollover: ObjectID? = nil, down: ObjectID? = nil)
+    public mutating func setAppearanceStates(normal: [PDFName: ObjectID], current: PDFName)  // /AP /N dictionary + /AS
+}
+```
+
+Importing an appearance uses the same deep copy as importing pages. That copy:
+
+- follows references from the copied object;
+- skips /Parent, and every /P pointing back to the source's pages;
+- gives each copied object a new number, and copies each source object only once.
+
+The copied page's content streams are joined into one stream. If they use different
+filters, each is decoded and the joined stream is Flate-compressed again. That is the
+only time Palimpsest decodes content.
+
+**Form fields** (12.7, fill-only):
+
+```swift
+public struct AcroForm {
+    public func field(named fullName: String) throws -> FormField?   // "parent.child" names
+    public var fields: [FormField] { get throws }                     // terminal fields
+}
+
+public struct FormField {
+    public let id: ObjectID
+    public var fullName: String
+    public var kind: Kind                  // .text, .checkbox, .radio, .pushButton, .choice, .signature
+    public var value: PDFObject? { get throws }   // /V, inherited
+    public var widgetIDs: [ObjectID]
+    public var exportStates: [PDFName] { get throws }   // for buttons: the /AP /N names other than /Off
+}
+
+extension Document {
+    /// Sets /V on the field, as the standard types it: a text string for text fields,
+    /// a name for buttons, a string or an array of strings for choices. For buttons it
+    /// also sets each widget's /AS to the state it has a drawing for, or /Off. It never
+    /// touches /AP /N dictionaries.
+    public func setValue(_ value: FieldValue, of field: FormField) throws
+    /// Sets one widget's normal appearance (for a text or choice field), drawn by the app.
+    public func setAppearance(_ appearance: ObjectID, ofWidget widget: ObjectID) throws
+}
+```
+
+PDF 2.0 deprecates /NeedAppearances (12.7.3). So after the app changes a text field's
+value it must also give the field's widgets a new appearance, and the API makes that a
+second call that the app can't miss: `setValue` returns the widgets that need one.
+
+**Page edits (7.7.3):**
+
+```swift
+extension Document {
+    public func setRotation(_ degrees: Int, ofPage index: Int) throws      // /Rotate on the page itself
+    public func removePages(at indexes: IndexSet) throws
+    public func movePages(at indexes: IndexSet, to destination: Int) throws
+    public func importPages(_ indexes: [Int], of source: PDFFile, at destination: Int) throws -> [ObjectID]
+}
+```
+
+How the page edits work:
+
+- **Rotate** sets /Rotate on the page itself, even if it was inherited.
+- **Remove** and **move** rebuild the page tree as one flat /Pages node, with the same
+  object number as the old root and the root's inheritable attributes kept. First,
+  every inherited attribute is written onto each page that relied on it. That is a
+  new version of only the root and the pages that inherited something.
+- **Remove** also does the following:
+  - it frees the pages it removes, and their annotations;
+  - it takes their widgets out of /AcroForm /Fields and out of their parents' /Kids;
+  - it leaves outline items and named destinations that point at a removed page as
+    they are. Those still resolve to a freed object, which readers treat as no
+    destination, so the app may want to remove them; `danglingDestinations()` lists them.
+- **Import** deep-copies each page and everything it references from the source file.
+  The source must not be encrypted. Inherited attributes become the copy's own. Its
+  annotations come along, with /P set to the new page. Link destinations that pointed
+  at the source's other pages are kept only if that page is imported in the same call;
+  otherwise they are dropped and listed in the result. Widgets come along with their
+  fields:
+  - a field whose full name already exists in the document is renamed by adding a
+    suffix to its partial name (/T);
+  - the field's top-level ancestor is added to /AcroForm /Fields, creating /AcroForm if
+    there is none;
+  - /DR fonts that the document doesn't have are merged in.
+
+### Signed files (12.8)
+
+`signatures` lists each /Sig field's name, whether its /ByteRange covers the file as it
+was when signed, and any /DocMDP or /FieldMDP permissions: /P 1 means no changes, 2
+means form filling and signing, and 3 also allows annotations. Palimpsest doesn't check
+signatures cryptographically and doesn't stop a write. NoteIt uses `signatures` to
+decide whether a save may happen without asking. For example, adding an annotation to
+a file with /DocMDP /P 2 is a change the signer didn't allow, so the app should warn.
+
+## Public API: three examples
+
+### Add a sticky note
+
+```swift
+import Palimpsest
+
+let document = try Document(file: PDFFile(data: original))
+let page = try document.page(at: 0)
+
+var note = Annotation.text(
+    rect: CGRect(x: 72, y: 700, width: 24, height: 24),
+    contents: "Check this figure",
+    color: [1, 0.85, 0.2],
+    author: "Reviewer",
+    icon: "Comment")
+// The appearance: drawn by the app (see below) into a one-page PDF.
+note.setAppearance(normal: try Appearance.importing(of: drawnIcon, into: document))
+let noteID = try page.addAnnotation(note.dictionary)
+
+let popup = Annotation.popup(parent: noteID, rect: CGRect(x: 100, y: 620, width: 200, height: 100))
+let popupID = try page.addAnnotation(popup.dictionary)
+var withPopup = try page.annotation(noteID)
+withPopup.dictionary["Popup"] = .reference(popupID)
+try page.setAnnotation(noteID, to: withPopup.dictionary)
+
+document.setModificationDate(Date())
+let saved = try document.savedData()     // original bytes + one update
+```
+
+### Change a form field's value
+
+```swift
+let document = try Document(file: PDFFile(data: original))
+guard let form = try document.acroForm else { return }
+
+// A checkbox: /V and each widget's /AS become /Yes (its on state), /AP /N is untouched.
+if let agree = try form.field(named: "terms.agree") {
+    try document.setValue(.on, of: agree)
+}
+
+// A text field: the value, then an appearance for each widget, drawn by the app.
+if let name = try form.field(named: "applicant.name") {
+    let needAppearance = try document.setValue(.text("Jane Doe"), of: name)
+    for widget in needAppearance {
+        let drawn = try drawFieldAppearance(widget)               // app's Core Graphics drawing
+        try document.setAppearance(try Appearance.importing(of: drawn, into: document),
+                                   ofWidget: widget)
+    }
+}
+let saved = try document.savedData()
+```
+
+### Delete an annotation
+
+```swift
+let document = try Document(file: PDFFile(data: original))
+let page = try document.page(at: 2)
+try page.removeAnnotation(ObjectID(number: 41, generation: 0), options: [.withPopup])
+let saved = try document.savedData()
+// Object 41 and its popup are now free entries (generation 1) in the new section;
+// their old bytes are still in the file, unreachable.
+```
+
+## How NoteIt uses it
+
+PDFKit keeps doing what it does well: displaying pages, hit-testing, drawing
+annotations while they are edited, undo. Palimpsest writes the file. Between the two
+sits `FileBridge`, in `apple/NoteIt/Editor/FileBridge.swift`.
+
+**Opening a file.** NoteIt reads the bytes once and gives the same `Data` to PDFKit and
+to the bridge. The bridge matches each PDFKit page to its page object (by index) and
+each annotation to its object (PDFKit lists a page's annotations in /Annots order, which
+the tests check on every fixture; a popup may be missing on either side). It keeps a
+fingerprint of each annotation: every key PDFKit holds for it, described by content
+(colours as components, actions and destinations by what they point to), never by
+address. A file that can't be matched object for object (encrypted, or with an
+annotation written into /Annots directly) gets no bridge, and is saved whole.
+
+**Saving.** NoteIt doesn't redraw or rewrite annotations itself. PDFKit writes its copy
+of the document as it does today (`ReplaceLinks.standardData`, with the repairs for
+links, Replace marks and buttons), and the bridge tells Palimpsest what of that copy to
+take (`Document.adoptEdits(from:pages:)`):
+
+- each page: the original page it is, or new (blank, pasted, from another file);
+- each annotation: unchanged (fingerprint the same: the file's object is kept as it is),
+  changed (the copy's dictionary goes into the original object, keeping keys PDFKit
+  drops, such as /StructParent, /OC and /IRT), or new. Widgets of a field count as
+  changed together;
+- popups PDFKit made up for notes that have none are left out; a note's own popup stays.
+
+New annotations get /Type, /P, /NM and (markup) /CreationDate, which PDFKit leaves out.
+Streams that refer to nothing else (PDFKit gives each drawing its own copy of a 2.6 KB
+colour profile) are copied once per save, and not at all when the file already has an
+identical one in its annotations' drawings.
+
+For a changed widget, only its state (/AS) and its field's value (/V, on the field, not
+the widget) are taken; it keeps its own drawings when it has one for its new state. If
+neither it nor the copy has a drawing for that state (PDFKit's `/ChoiceN` names),
+Palimpsest refuses rather than write a button that shows nothing.
+
+Pages missing from the copy are removed, the order is the copy's, and a rotation that
+differs is set on the page. Nothing changed means nothing written: a save without edits
+leaves the file as it was, byte for byte (tested on every document in `apple/TestData`).
+After a save the bridge matches the document again to what was written, so each save
+adds one update to the one before.
+
+This differs from the draft, which recorded every edit alongside undo and drew each
+appearance into a Form XObject: comparing fingerprints at save time catches every edit
+(form values included) without touching `EditorState`, and PDFKit's copy already has
+the appearances and NoteIt's repairs.
+
+**Fallbacks.** If Palimpsest refuses or throws, NoteIt saves PDFKit's copy, as before,
+and logs why (`Logger` subsystem "NoteIt", category "Save"). Settings ▸ "Add changes to
+the end of the file" turns the bridge off. The repair code (`LinkTargets`,
+`ReplaceLinks`, `ButtonAppearances`) stays: PDFKit's copy still goes through it.
+
+**Untitled documents** have no file to add to: their first save is PDFKit's, and later
+saves add to it.
+
+## ISO 32000-2 sections
+
+Clause numbers below are from ISO 32000-2:2020. The form clauses (12.7) are numbered
+differently than in ISO 32000-1, so check those numbers against the standard before
+citing them in code.
+
+| Topic | Clause |
+|---|---|
+| Lexical conventions, objects, strings, names, streams | 7.2, 7.3 |
+| Filters (FlateDecode, predictors) | 7.4.4 |
+| File header, body, cross-reference table, trailer | 7.5.2–7.5.5 |
+| **Incremental updates** | **7.5.6** |
+| Object streams | 7.5.7 |
+| Cross-reference streams, hybrid-reference files | 7.5.8, 7.5.8.4 |
+| Encryption (v1: refuse) | 7.6 |
+| Catalog (/Version) | 7.7.2 |
+| Page tree, inheritance of page attributes | 7.7.3, 7.7.3.4 |
+| Text strings (PDFDocEncoding, UTF-16BE, UTF-8) | 7.9.2.2 |
+| Dates | 7.9.4 |
+| Form XObjects | 8.10 |
+| Destinations | 12.3.2 |
+| Annotations: common entries, flags, appearance streams | 12.5.2–12.5.5 |
+| Annotation types (markup, text, free text, text markup, caret, ink, stamp, popup, widget) | 12.5.6 |
+| Interactive forms, field dictionaries, field types (buttons, text, choice) | 12.7 |
+| Digital signatures, /DocMDP, /FieldMDP | 12.8 |
+| Metadata (/Info, XMP) | 14.3 |
+| File identifiers (/ID) | 14.4 |
+| Linearization (what an update does to it) | Annex F |
+
+## Test plan
+
+Fixtures are committed to the repository and documented. They are generated, never taken
+from anyone's documents:
+
+- `Tests/PalimpsestTests/Fixtures/`: the PDFs, with a `README.md` listing each one, what
+  it covers and how it was made.
+- `Tests/FixtureMaker/`: a small Swift program that writes fixtures **byte by byte**,
+  independent of Palimpsest's serializer and writer, so the writer isn't tested against
+  itself. It sets a neutral author ("NoteIt tests") and fixed dates and IDs, so that
+  running it again gives the same bytes.
+- `Tests/Output/` (git-ignored): every test writes its result there under a readable
+  name, so it can be opened in Preview, Acrobat or mutool and compared.
+
+Fixtures:
+
+| Fixture | Covers |
+|---|---|
+| `classic.pdf` | One classic table, two pages, a few annotations |
+| `classic-subsections.pdf` | A table in several subsections, free entries, generation > 0 |
+| `xref-stream.pdf` | Cross-reference stream with object streams (made from `classic.pdf` with `mutool clean -Z`) |
+| `xref-stream-predictor.pdf` | Cross-reference stream with a PNG predictor and /W [1 3 1] |
+| `hybrid.pdf` | Classic table plus /XRefStm |
+| `updated-classic.pdf`, `updated-stream.pdf` | Two earlier incremental updates: an object changed, one freed, one added |
+| `inherited.pdf` | Page tree three levels deep, /Resources, /MediaBox and /Rotate inherited |
+| `annots-indirect.pdf` | /Annots as an indirect array, popups, a reply (/IRT) |
+| `form.pdf` | Text, checkbox and radio fields (with /AP /N state dictionaries), a choice field, a field tree with inherited /FT |
+| `signed.pdf` | A /Sig field with /ByteRange and /DocMDP /P 2 (a dummy signature: only structure is checked) |
+| `broken-offsets.pdf`, `broken-no-xref.pdf`, `broken-truncated.pdf` | Wrong offsets, no table, cut off in the middle of an object |
+| `encrypted.pdf` | AES-256 with an empty user password (`mutool clean -E aes-256`): must be refused for writing |
+| `coregraphics.pdf`, `pdfkit-saved.pdf` | Made by Core Graphics and by PDFKit, as NoteIt meets them in real use |
+
+Checks for every write test:
+
+1. **The original bytes are untouched**: the output starts with exactly the input's bytes.
+2. **Palimpsest reads it back**: the changed objects are equal, everything else is
+   unchanged, and the page count is the same.
+3. **mutool accepts it without repair**: `mutool show out.pdf trailer` and
+   `mutool clean out.pdf /dev/null` produce no warnings on stderr. `mutool show out.pdf
+   xref` lists the expected entries. The tests are skipped, with a message, if mutool
+   isn't installed.
+4. **PDFKit and Core Graphics open it**: `PDFDocument(data:)` shows the new, changed or
+   missing annotation, with the right subtype, bounds and contents. `CGPDFDocument`
+   reads /IRT as a reference to the caret.
+5. **Pages look the same**: every page is rendered before and after, and they must match
+   except where an annotation was added. This reuses `PDFComparison.swift` from
+   NoteItTests.
+6. **Signatures**: in `signed.pdf`, the bytes /ByteRange covers are the same in the output.
+
+Other tests:
+
+- Round-trip tests of the parser and serializer on every object type and the edge cases
+  in 7.3. Text string encoding tests.
+- A **fuzz test**: each fixture with random bytes flipped or cut. It must never crash
+  or hang (each case has a time limit); errors are fine.
+- **Repeated saves**: ten saves in a row, each adding one annotation and removing
+  another. The file must still check out, and its /Prev chain must have 10 more links.
+- **NoteIt integration tests** in NoteItTests: open a fixture, edit through
+  `EditorState`, save through the bridge, and check the result as above. Do the same
+  for Replace marks, links, checkboxes and radio buttons, which are the three PDFKit
+  bugs. Each of those must now come out right without any repair code.
+
+## Milestones
+
+Each milestone is one PR to `main`, from its own branch.
+
+| # | Milestone | Done when |
+|---|---|---|
+| 0 | Package skeleton, `FixtureMaker`, the fixtures and their README | `swift test` runs; fixtures open in Preview and mutool |
+| 1 | Object model, lexer, parser, serializer, Flate | Round-trip and edge-case tests pass |
+| 2 | Reader: classic, stream and hybrid sections, object streams, /Prev chain, repair scan | Every fixture's objects read; fuzz test passes |
+| 3 | Incremental writer (both section kinds, free entries, /ID, repaired files), check after writing | Checks 1–4 on every fixture for set, add and free |
+| 4 | Document layer: pages, inheritance, annotations, appearance import | The sticky note and delete examples work, and NoteIt's annotation types round-trip |
+| 5 | Forms: field tree, `setValue`, widget appearances, signatures info | The form example works; checkboxes and radio buttons keep their /AP /N |
+| 6 | Page edits: rotate, remove, move, import (with fields and links) | Page tests on `inherited.pdf` and `form.pdf` |
+| 7 | Full rewrite, then NoteIt's `FileBridge` behind a setting, PDFKit fallback, integration tests, README parity row | NoteIt saves through Palimpsest by default for unencrypted files (built; README row pending) |
+| 8 | Encryption (RC4, AES-128 and AES-256, R2–R6, empty user password), then remove the repair code | Encrypted fixtures save incrementally |
+
+Size estimate: about 4,000–5,000 lines for the library (the reader and writer about
+1,800, the document layer about 1,700, page import and rewrite about 800), plus as many
+again in tests. NoteIt's bridge would be about 600 lines.
+
+## Open points for review
+
+1. **Writing a classic table into a file whose last section is a stream.** This design
+   always matches the last section's kind. A classic table there would also be legal,
+   but readers that only understand classic tables still couldn't read the file's
+   older objects, so matching gains nothing and loses nothing.
+2. **Page removal flattens the page tree.** This is simplest and always valid, but it
+   rewrites the tree root even for one removed page. The alternative edits only the
+   path to that page.
+3. **Annotation matching on open.** This design uses the same heuristics as
+   `ReplaceLinks.filePairs`. A stricter option would give up and save through PDFKit
+   when any annotation on a changed page can't be matched with certainty.
+4. **The name `FileBridge`** for NoteIt's layer.
