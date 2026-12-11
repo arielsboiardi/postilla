@@ -789,6 +789,14 @@ Other tests:
   or hang (each case has a time limit); errors are fine.
 - **Repeated saves**: ten saves in a row, each adding one annotation and removing
   another. The file must still check out, and its /Prev chain must have 10 more links.
+- **Workflows** (`NoteItTests/SaveWorkflowTests`): files other programs made (pdfLaTeX's
+  slides, XeLaTeX's article, PDFKit's saves) worked on as people do, with and without the
+  trial setting: every tool, links used, pages turned, moved, added and deleted, edits
+  undone across saves, pages made into a file. Every save is checked as above, and every
+  page must look on file as it did on screen. **Random edits** (`RandomEditsTests`): the
+  same, in sequences drawn from fixed seeds. **PDFKit's quirks** (`PDFKitQuirksTests`):
+  what PDFKit does that NoteIt works around, checked as it does it now, so that a macOS
+  that changes it is noticed.
 - **NoteIt integration tests** in NoteItTests: open a fixture, edit through
   `EditorState`, save through the bridge, and check the result as above. Do the same
   for Replace marks, links, checkboxes and radio buttons, which are the three PDFKit

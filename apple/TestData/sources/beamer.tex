@@ -1,0 +1,47 @@
+% A slide deck as LaTeX Beamer writes one (pdfTeX): navigation links to named
+% destinations (/A /GoTo /D (Navigation2)), a table of contents, links between slides,
+% a web address, outlines, and compressed object streams. Made by make-latex.sh.
+\pdfinfoomitdate=1
+\pdftrailerid{noteit-tests-beamer}
+\documentclass{beamer}
+\usetheme{Madrid}
+\hypersetup{pdfauthor={NoteIt tests}, pdftitle={Weights with a given overlap}, pdfcreator={NoteIt tests}}
+\title{Weights with a given overlap}
+\author{NoteIt tests}
+\date{1 January 2026}
+\begin{document}
+\frame{\titlepage}
+\begin{frame}{Contents}\tableofcontents\end{frame}
+\section{Setting}
+\begin{frame}{Generation of weights}\label{weights}
+Starting from Gaussian i.i.d.\ vectors, we generate an orthonormal basis
+$\{\tilde w_1, \tilde w_2\}$ for a hyperplane in $\mathbb{R}^D$ by Gram--Schmidt, then fix
+\[ \theta = \arccos(\mathrm{overlap}). \]
+Weight vectors are taken to be
+\begin{align*}
+  w_1 &= \tilde w_1, \\
+  w_2 &= \cos(\theta)\,\tilde w_1 + \sin(\theta)\,\tilde w_2 .
+\end{align*}
+\end{frame}
+\begin{frame}{Training}\label{training}
+\begin{itemize}
+  \item Online gradient descent on the squared error.
+  \item Learning rate $\eta = 0.1$; $10^5$ steps.
+  \item Back to \hyperlink{weights}{the weights}.
+\end{itemize}
+\end{frame}
+\section{Results}
+\begin{frame}{Overlap and error}
+\begin{columns}
+\column{0.5\textwidth} The error falls fastest when the overlap is near one.
+\column{0.5\textwidth} \fbox{\parbox{0.8\textwidth}{\centering a figure\\[3em]}}
+\end{columns}
+See \hyperlink{training}{Training} and \href{https://example.com/paper}{the paper}.
+\end{frame}
+\begin{frame}{Summary}
+\begin{enumerate}
+  \item Weights with any overlap, from two vectors.
+  \item The overlap sets how fast the error falls.
+\end{enumerate}
+\end{frame}
+\end{document}

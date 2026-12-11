@@ -17,6 +17,8 @@ StrikeOut linked to its Caret by /IRT), so any reader can open them: Preview, Ac
 | `readme-example.md`   | What Export Annotations should write for `readme-example.pdf` as Markdown (title “Introduction”). Checked by hand. |
 | `links.pdf`           | 3 Letter pages of links, written out by hand (PDFKit can't write a working /Dest): page 1 has a named destination, a named destination whose name has byte-order marks inside (as some layout programs write), an explicit destination, a destination by name (catalog /Dests, PDF 1.1), a go-to action and a web address; page 3 links back to page 1. Pages 2 and 3 have a line of text where each one lands. |
 | `buttons.pdf`         | One Letter page, written out by hand: a radio group “size” with buttons A (chosen), B and C, and a checkbox “agree” (not ticked). Each button has its own drawing for each state, normal and down (`/AP /N` and `/D`: its on state and `/Off`), as ISO 32000 asks; the page says how to see what PDFKit's saves did to them. |
+| `beamer.pdf`          | Six slides as LaTeX Beamer writes them with pdfLaTeX: navigation links to named destinations (`/A /GoTo /D (Navigation2)`), a table of contents, links between slides and to a web address, outlines, soft shadows, everything in compressed object streams. Made from `sources/beamer.tex`. |
+| `article.pdf`         | Two A4 pages of an article as XeLaTeX (xdvipdfmx) writes it: a table of contents, links to sections, an equation and footnotes, a web address, outlines, embedded OpenType fonts. Made from `sources/article.tex`. |
 | `links-damaged.pdf`   | The same links as a PDFKit save on macOS 27.2 leaves them once their actions were read: each /Dest link also has an /A whose page is a name (`/#2323` and the page number), and the go-to action has only that. Page 3 has one more link, whose two destinations disagree (the bad name says page 1, its /Dest page 2). |
 
 ## Output
@@ -38,7 +40,12 @@ compare with the documents above (the desktop app's tests write theirs to
   box ticked, then C chosen in that save; `buttons filled in a view.pdf`: the same first
   change, made with the form shown (`ButtonAppearancesTests`);
 - for every document here, `… copy 1.pdf` … `copy 3.pdf` (Save a Copy three times),
-  `… copy from another opening.pdf`, `… saved.pdf` and `… saved twice.pdf` (`SaveIntegrityTests`).
+  `… copy from another opening.pdf`, `… saved.pdf` and `… saved twice.pdf` (`SaveIntegrityTests`);
+- for `beamer.pdf`, `article.pdf`, `readme-example.pdf` and `export-marks.pdf`, each save of
+  the workflows (`SaveWorkflowTests`, `RandomEditsTests`): `… annotated.pdf`, `… edited
+  again.pdf`, `… undone.pdf`, `… pages edited.pdf`, `… pages made into a file.pdf` and so
+  on, with “trial” in the name for the trial setting; where a page looked otherwise on
+  file than on screen, `… page N screen.png` and `… page N saved.png`.
 
 Copies saved without edits are the same byte for byte but for the file's /ID, which PDFKit
 makes anew on every save. To compare two leaving it out:
@@ -62,6 +69,13 @@ cd apple
 TEST_RUNNER_NOTEIT_MAKE_FIXTURES=1 xcodebuild test -project NoteIt.xcodeproj -scheme NoteIt \
     -destination 'platform=macOS' -only-testing:NoteItTests/AnnotationExportTests/testMakeFixtures \
     -only-testing:NoteItTests/LinkTargetsTests/testMakeFixtures
+```
+
+`beamer.pdf` and `article.pdf` are made by LaTeX (TeX Live), with fixed dates so that
+making them again gives the same bytes:
+
+```bash
+apple/TestData/sources/make-latex.sh
 ```
 
 The main README's picture, `docs/export-proof.png`, is the README example's proof, drawn

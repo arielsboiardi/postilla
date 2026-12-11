@@ -1,0 +1,36 @@
+% An article as XeLaTeX writes one (xdvipdfmx): a table of contents, links to sections,
+% equations and footnotes, a web address, outlines, embedded OpenType fonts.
+% Made by make-latex.sh.
+\documentclass[11pt]{article}
+\usepackage[a4paper,margin=3cm]{geometry}
+\usepackage{amsmath}
+\usepackage[pdfauthor={NoteIt tests},pdftitle={A short article},pdfcreator={NoteIt tests}]{hyperref}
+\title{A short article}
+\author{NoteIt tests}
+\date{1 January 2026}
+\begin{document}
+\maketitle
+\tableofcontents
+\section{Introduction}\label{sec:intro}
+This article is a test document. It has links to sections, such as
+Section~\ref{sec:method}, to equations, such as \eqref{eq:update}, and to
+footnotes.\footnote{A footnote, linked from the text.} Its text is plain enough to
+mark: a sentence to highlight, a word to strike out, a place to insert a comma.
+
+The quick brown fox jumps over the lazy dog. Pack my box with five dozen liquor jugs.
+How vexingly quick daft zebras jump. Sphinx of black quartz, judge my vow.
+\section{Method}\label{sec:method}
+The weights are updated by
+\begin{equation}\label{eq:update}
+  w_{t+1} = w_t - \eta \, \nabla_w \tfrac12 \lVert y - w^\top x \rVert^2 ,
+\end{equation}
+with learning rate $\eta$. See \url{https://example.com/method} for more.
+\newpage
+\section{Results}\label{sec:results}
+As Section~\ref{sec:intro} said, this is a test.\footnote{Another footnote.}
+The update \eqref{eq:update} converges for small $\eta$.
+\subsection{A subsection}
+The quick brown fox jumps over the lazy dog. Pack my box with five dozen liquor jugs.
+\section{Conclusion}
+Back to the \hyperref[sec:intro]{introduction}.
+\end{document}
