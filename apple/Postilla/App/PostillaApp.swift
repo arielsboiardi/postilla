@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct NoteItApp: App {
+struct PostillaApp: App {
     #if os(macOS)
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 

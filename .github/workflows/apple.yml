@@ -57,7 +57,7 @@ jobs:
             build_number=(CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER")
           fi
           xcodebuild build \
-            -project apple/NoteIt.xcodeproj -scheme NoteIt -configuration Release \
+            -project apple/Postilla.xcodeproj -scheme Postilla -configuration Release \
             -destination 'generic/platform=macOS' \
             -derivedDataPath build/DerivedData \
             "${build_number[@]}"
@@ -77,7 +77,7 @@ jobs:
       - name: Test
         run: |
           xcodebuild test \
-            -project apple/NoteIt.xcodeproj -scheme NoteIt \
+            -project apple/Postilla.xcodeproj -scheme Postilla \
             -destination 'platform=macOS' \
             -derivedDataPath build/DerivedData
 

@@ -140,11 +140,11 @@ editing text may come later.
 Requires Xcode 16 or newer. Targets macOS 15+ and iOS 18+.
 
 ```bash
-open apple/NoteIt.xcodeproj
+open apple/Postilla.xcodeproj
 ```
 
 Pick the *My Mac* or an iOS simulator destination and run. Source files live in
-`apple/NoteIt/` as a synchronized folder: new files are picked up automatically.
+`apple/Postilla/` as a synchronized folder: new files are picked up automatically.
 
 To sign with your Apple developer team (needed for a device), copy
 `apple/Config/Local.xcconfig.example` to `apple/Config/Local.xcconfig` and fill in your team ID.
@@ -156,12 +156,12 @@ there is written into the project file.
 | Path | What |
 |---|---|
 | `apple/` | The macOS and iOS app (SwiftUI, PDFKit) |
-| `apple/NoteIt/App/` | App entry point, menu commands |
-| `apple/NoteIt/Document/` | `PDFFileDocument` — loading and saving |
-| `apple/NoteIt/Editor/` | `EditorState` (tools, undo, search), annotation factory |
-| `apple/NoteIt/Views/` | `AnnotatingPDFView` (mouse/touch input), sidebar, toolbar, inspector |
-| `apple/NoteIt/Workspace/` | Home screen, tabs, recent files |
-| `apple/NoteIt/Support/` | Cross-platform type aliases and helpers |
+| `apple/Postilla/App/` | App entry point, menu commands |
+| `apple/Postilla/Document/` | `PDFFileDocument` — loading and saving |
+| `apple/Postilla/Editor/` | `EditorState` (tools, undo, search), annotation factory |
+| `apple/Postilla/Views/` | `AnnotatingPDFView` (mouse/touch input), sidebar, toolbar, inspector |
+| `apple/Postilla/Workspace/` | Home screen, tabs, recent files |
+| `apple/Postilla/Support/` | Cross-platform type aliases and helpers |
 | `apple/Config/` | Info.plist, entitlements, signing settings |
 | `desktop/` | The Windows and Linux app (Qt Quick, C++, MuPDF) — see its [README](desktop/README.md) |
 

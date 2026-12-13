@@ -9,6 +9,11 @@
    xmlns:svg="http://www.w3.org/2000/svg">
   <defs
      id="defs395">
+    <clipPath id="cover-clip"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+    <linearGradient id="cover-wear" gradientUnits="userSpaceOnUse" x1="0" y1="100" x2="0" y2="924">
+      <stop offset="0" stop-color="#C9915E" stop-opacity="0.45"/><stop offset="0.16" stop-color="#C9915E" stop-opacity="0"/>
+      <stop offset="0.84" stop-color="#C9915E" stop-opacity="0"/><stop offset="1" stop-color="#C9915E" stop-opacity="0.45"/>
+    </linearGradient>
     <radialGradient id="paper" gradientUnits="userSpaceOnUse" cx="534.0" cy="512" r="608.4" fx="494.0" fy="472">
       <stop offset="0" stop-color="#F7EDD0"/><stop offset="0.62" stop-color="#EBDAAE"/><stop offset="1" stop-color="#D2B47A"/>
     </radialGradient>
@@ -2527,6 +2532,28 @@
          transform="matrix(1, 0, 0, -1, 0, 1024)"
          id="path412" />
     </g>
+  </g>
+  <g id="cover-rim" clip-path="url(#cover-clip)">
+    <rect x="100" y="100" width="824" height="824" rx="185" fill="#5A2A16"/>
+    <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#cover-wear)"/>
+    <rect x="102.5" y="102.5" width="819.0" height="819.0" rx="182.5" fill="none" stroke="#1E0D06" stroke-width="5"/>
+    <rect x="108" y="108" width="808" height="808" rx="177" fill="none" stroke="#83472A" stroke-width="5" stroke-opacity="0.9"/>
+    <rect x="111.5" y="111.5" width="801.0" height="801.0" rx="173.5" fill="none" stroke="#A8673F" stroke-width="1.6" stroke-opacity="0.7"/>
+    <g id="cover-tooling" fill="none">
+      <rect x="116.5" y="116.5" width="791.0" height="791.0" rx="168.5" stroke="#1C0C05" stroke-opacity="0.6" stroke-width="1.4"/>
+      <rect x="117.6" y="117.6" width="788.8" height="788.8" rx="167.4" stroke="#C08A57" stroke-opacity="0.45" stroke-width="0.8"/>
+      <rect x="121.5" y="121.5" width="781.0" height="781.0" rx="163.5" stroke="#D9A64A" stroke-opacity="0.6" stroke-width="1.2" stroke-dasharray="2.2 4.4" stroke-linecap="round"/>
+    </g>
+    <g id="cover-specks" fill="#1C0C05" fill-opacity="0.35"><circle cx="106" cy="262" r="1.4"/><circle cx="113" cy="332" r="1.1"/><circle cx="104" cy="415" r="1.6"/><circle cx="118" cy="470" r="1.0"/><circle cx="108" cy="556" r="1.3"/><circle cx="114" cy="641" r="1.2"/><circle cx="105" cy="706" r="1.5"/><circle cx="112" cy="790" r="1.0"/><circle cx="121" cy="386" r="0.9"/><circle cx="119" cy="600" r="0.9"/><circle cx="150" cy="150" r="1.2"/><circle cx="140" cy="872" r="1.3"/></g>
+    <g id="cover-bosses">
+      <circle cx="113" cy="512" r="6.6" fill="#B8862E" stroke="#5A3A10" stroke-width="1.2"/>
+      <circle cx="111.4" cy="510.2" r="2.3" fill="#F2D27A" fill-opacity="0.85"/>
+      <circle cx="113" cy="300" r="4.8" fill="#B8862E" stroke="#5A3A10" stroke-width="1"/>
+      <circle cx="111.9" cy="298.9" r="1.6" fill="#F2D27A" fill-opacity="0.8"/>
+      <circle cx="113" cy="724" r="4.8" fill="#B8862E" stroke="#5A3A10" stroke-width="1"/>
+      <circle cx="111.9" cy="722.9" r="1.6" fill="#F2D27A" fill-opacity="0.8"/>
+    </g>
+    <rect id="cover-page-shadow" x="127.5" y="100" width="824" height="824" rx="185" fill="none" stroke="#140803" stroke-opacity="0.45" stroke-width="8"/>
   </g>
   <g
      clip-path="url(#clip-18)"

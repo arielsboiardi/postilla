@@ -9,9 +9,9 @@
 #   icon/export-icons.sh [output root]    (default: the repository)
 #
 # Writes, under the output root:
-#   apple/NoteIt/Workspace/Assets.xcassets/AppIcon.appiconset/mac-{16…1024}.png   macOS
-#   apple/NoteIt/Workspace/Assets.xcassets/AppIcon.appiconset/ios-1024.png        iOS
-#   desktop/platform/windows/NoteIt.ico                                           Windows
+#   apple/Postilla/Workspace/Assets.xcassets/AppIcon.appiconset/mac-{16…1024}.png   macOS
+#   apple/Postilla/Workspace/Assets.xcassets/AppIcon.appiconset/ios-1024.png        iOS
+#   desktop/platform/windows/NoteIt.ico                                             Windows
 # Linux needs nothing more: the Flatpak installs mac-256.png.
 #
 # Needs Inkscape and ImageMagick (brew install --cask inkscape; brew install imagemagick).
@@ -22,7 +22,7 @@ root=${1:-$(cd "$here/.." && pwd)}
 large=$here/postilla-icon.svg
 small=$here/postilla-icon-small.svg
 [ -f "$small" ] || small=$large
-apple=$root/apple/NoteIt/Workspace/Assets.xcassets/AppIcon.appiconset
+apple=$root/apple/Postilla/Workspace/Assets.xcassets/AppIcon.appiconset
 windows=$root/desktop/platform/windows
 mkdir -p "$apple" "$windows"
 tmp=$(mktemp -d)

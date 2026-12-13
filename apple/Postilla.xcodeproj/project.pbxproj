@@ -10,31 +10,31 @@
 		1A0000000000000000000001 /* Postilla.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Postilla.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		1A0000000000000000000011 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		1A0000000000000000000012 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
-		1A0000000000000000000020 /* NoteItTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = NoteItTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		1A0000000000000000000020 /* PostillaTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PostillaTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
-		1A0000000000000000000022 /* Exceptions for "NoteIt" folder in "NoteItTests" target */ = {
+		1A0000000000000000000022 /* Exceptions for "Postilla" folder in "PostillaTests" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
-				App/NoteItApp.swift,
+				App/PostillaApp.swift,
 			);
-			target = 1A0000000000000000000025 /* NoteItTests */;
+			target = 1A0000000000000000000025 /* PostillaTests */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
-		1A0000000000000000000002 /* NoteIt */ = {
+		1A0000000000000000000002 /* Postilla */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
-				1A0000000000000000000022 /* Exceptions for "NoteIt" folder in "NoteItTests" target */,
+				1A0000000000000000000022 /* Exceptions for "Postilla" folder in "PostillaTests" target */,
 			);
-			path = NoteIt;
+			path = Postilla;
 			sourceTree = "<group>";
 		};
-		1A0000000000000000000021 /* NoteItTests */ = {
+		1A0000000000000000000021 /* PostillaTests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
-			path = NoteItTests;
+			path = PostillaTests;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -60,8 +60,8 @@
 		1A0000000000000000000004 = {
 			isa = PBXGroup;
 			children = (
-				1A0000000000000000000002 /* NoteIt */,
-				1A0000000000000000000021 /* NoteItTests */,
+				1A0000000000000000000002 /* Postilla */,
+				1A0000000000000000000021 /* PostillaTests */,
 				1A0000000000000000000010 /* Config */,
 				1A0000000000000000000005 /* Products */,
 			);
@@ -71,7 +71,7 @@
 			isa = PBXGroup;
 			children = (
 				1A0000000000000000000001 /* Postilla.app */,
-				1A0000000000000000000020 /* NoteItTests.xctest */,
+				1A0000000000000000000020 /* PostillaTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -88,9 +88,9 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		1A0000000000000000000006 /* NoteIt */ = {
+		1A0000000000000000000006 /* Postilla */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 1A000000000000000000000A /* Build configuration list for PBXNativeTarget "NoteIt" */;
+			buildConfigurationList = 1A000000000000000000000A /* Build configuration list for PBXNativeTarget "Postilla" */;
 			buildPhases = (
 				1A0000000000000000000007 /* Sources */,
 				1A0000000000000000000003 /* Frameworks */,
@@ -101,18 +101,18 @@
 			dependencies = (
 			);
 			fileSystemSynchronizedGroups = (
-				1A0000000000000000000002 /* NoteIt */,
+				1A0000000000000000000002 /* Postilla */,
 			);
-			name = NoteIt;
+			name = Postilla;
 			packageProductDependencies = (
 			);
-			productName = NoteIt;
+			productName = Postilla;
 			productReference = 1A0000000000000000000001 /* Postilla.app */;
 			productType = "com.apple.product-type.application";
 		};
-		1A0000000000000000000025 /* NoteItTests */ = {
+		1A0000000000000000000025 /* PostillaTests */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 1A0000000000000000000029 /* Build configuration list for PBXNativeTarget "NoteItTests" */;
+			buildConfigurationList = 1A0000000000000000000029 /* Build configuration list for PBXNativeTarget "PostillaTests" */;
 			buildPhases = (
 				1A0000000000000000000023 /* Sources */,
 				1A0000000000000000000024 /* Frameworks */,
@@ -123,14 +123,14 @@
 			dependencies = (
 			);
 			fileSystemSynchronizedGroups = (
-				1A0000000000000000000002 /* NoteIt */,
-				1A0000000000000000000021 /* NoteItTests */,
+				1A0000000000000000000002 /* Postilla */,
+				1A0000000000000000000021 /* PostillaTests */,
 			);
-			name = NoteItTests;
+			name = PostillaTests;
 			packageProductDependencies = (
 			);
-			productName = NoteItTests;
-			productReference = 1A0000000000000000000020 /* NoteItTests.xctest */;
+			productName = PostillaTests;
+			productReference = 1A0000000000000000000020 /* PostillaTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
 /* End PBXNativeTarget section */
@@ -151,7 +151,7 @@
 					};
 				};
 			};
-			buildConfigurationList = 1A000000000000000000000B /* Build configuration list for PBXProject "NoteIt" */;
+			buildConfigurationList = 1A000000000000000000000B /* Build configuration list for PBXProject "Postilla" */;
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
@@ -165,8 +165,8 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				1A0000000000000000000006 /* NoteIt */,
-				1A0000000000000000000025 /* NoteItTests */,
+				1A0000000000000000000006 /* Postilla */,
+				1A0000000000000000000025 /* PostillaTests */,
 			);
 		};
 /* End PBXProject section */
@@ -251,7 +251,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
-				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Config/NoteIt.entitlements;
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Config/Postilla.entitlements;
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
@@ -282,7 +282,6 @@
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
 				MARKETING_VERSION = 0.4.0;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.arielsboiardi.NoteIt;
-				PRODUCT_MODULE_NAME = NoteIt;
 				PRODUCT_NAME = Postilla;
 				SDKROOT = auto;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
@@ -300,7 +299,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
-				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Config/NoteIt.entitlements;
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Config/Postilla.entitlements;
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
@@ -321,7 +320,6 @@
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
 				MARKETING_VERSION = 0.4.0;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.arielsboiardi.NoteIt;
-				PRODUCT_MODULE_NAME = NoteIt;
 				PRODUCT_NAME = Postilla;
 				SDKROOT = auto;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
@@ -342,7 +340,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				LD_RUNPATH_SEARCH_PATHS = "@loader_path/../Frameworks";
 				MARKETING_VERSION = 0.2.0;
-				PRODUCT_BUNDLE_IDENTIFIER = io.github.arielsboiardi.NoteItTests;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.arielsboiardi.PostillaTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
 				SUPPORTED_PLATFORMS = macosx;
@@ -360,7 +358,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				LD_RUNPATH_SEARCH_PATHS = "@loader_path/../Frameworks";
 				MARKETING_VERSION = 0.2.0;
-				PRODUCT_BUNDLE_IDENTIFIER = io.github.arielsboiardi.NoteItTests;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.arielsboiardi.PostillaTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
 				SUPPORTED_PLATFORMS = macosx;
@@ -372,7 +370,7 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		1A000000000000000000000A /* Build configuration list for PBXNativeTarget "NoteIt" */ = {
+		1A000000000000000000000A /* Build configuration list for PBXNativeTarget "Postilla" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				1A000000000000000000000E /* Debug */,
@@ -381,7 +379,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		1A000000000000000000000B /* Build configuration list for PBXProject "NoteIt" */ = {
+		1A000000000000000000000B /* Build configuration list for PBXProject "Postilla" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				1A000000000000000000000C /* Debug */,
@@ -390,7 +388,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		1A0000000000000000000029 /* Build configuration list for PBXNativeTarget "NoteItTests" */ = {
+		1A0000000000000000000029 /* Build configuration list for PBXNativeTarget "PostillaTests" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				1A0000000000000000000027 /* Debug */,

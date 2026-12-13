@@ -16,8 +16,8 @@
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "1A0000000000000000000006"
                BuildableName = "Postilla.app"
-               BlueprintName = "NoteIt"
-               ReferencedContainer = "container:NoteIt.xcodeproj">
+               BlueprintName = "Postilla"
+               ReferencedContainer = "container:Postilla.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
       </BuildActionEntries>
@@ -33,9 +33,9 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "1A0000000000000000000025"
-               BuildableName = "NoteItTests.xctest"
-               BlueprintName = "NoteItTests"
-               ReferencedContainer = "container:NoteIt.xcodeproj">
+               BuildableName = "PostillaTests.xctest"
+               BlueprintName = "PostillaTests"
+               ReferencedContainer = "container:Postilla.xcodeproj">
             </BuildableReference>
          </TestableReference>
       </Testables>
@@ -56,8 +56,8 @@
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "1A0000000000000000000006"
             BuildableName = "Postilla.app"
-            BlueprintName = "NoteIt"
-            ReferencedContainer = "container:NoteIt.xcodeproj">
+            BlueprintName = "Postilla"
+            ReferencedContainer = "container:Postilla.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </LaunchAction>
@@ -73,8 +73,8 @@
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "1A0000000000000000000006"
             BuildableName = "Postilla.app"
-            BlueprintName = "NoteIt"
-            ReferencedContainer = "container:NoteIt.xcodeproj">
+            BlueprintName = "Postilla"
+            ReferencedContainer = "container:Postilla.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </ProfileAction>
