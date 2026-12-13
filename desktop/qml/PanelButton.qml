@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 import QtQuick.Controls.Basic
-import NoteIt
+import Postilla
 
 // A button that opens a panel of settings: under it in the toolbar, over it in the
 // selected annotation's bar (away from the annotation).

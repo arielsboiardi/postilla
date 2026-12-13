@@ -1,6 +1,6 @@
-# NoteIt for Windows and Linux
+# Postilla for Windows and Linux
 
-The desktop version of NoteIt, built with **Qt 6 (Qt Quick)**, **C++17** and **MuPDF**.
+The desktop version of Postilla, built with **Qt 6 (Qt Quick)**, **C++17** and **MuPDF**.
 The Apple version (SwiftUI + PDFKit) lives at the root of this repository. Both save
 standard PDF annotations, so files move freely between them.
 
@@ -12,10 +12,16 @@ pages.
   keeps Windows' snap layouts, shadow and resizing). A **Home** tab with recent files
   (search, thumbnails, Open…), the open tabs restored at launch, each file reopening
   where it was last read, drag and drop.
-- **Toolbar islands:** sidebar and page overview buttons, page number; View/Annotate
-  switch with the tools; page layout and zoom. They drop details as the window narrows.
+- **Toolbar islands:** the sidebar, two pages, page overview and Hand on the left; the
+  Annotate and Fill & Sign tabs in the middle, each opening its tools under them; page
+  colours, the loupe and zoom on the right. The side islands match in width and give up
+  buttons in step as the window narrows (all stay in the View menu); below 824 px the
+  sidebar steps aside, so the window can narrow to 600 px.
+- **Page number** in the bottom-right corner, with up and down arrows; it steps aside
+  when a page runs under it, and comes back on page changes, under the pointer and while
+  typing a number.
 - **Back and Forward** through page jumps (links, outline, thumbnails, search, the page
-  number): buttons beside the page number after a jump, until you read on; always
+  number): buttons in the bottom-left corner after a jump, until you read on; always
   Alt+Left / Alt+Right (⌘[ / ⌘] on macOS), the View menu and a mouse's side buttons.
 - **Sidebar:** page thumbnails, outline, annotations (by page; click one to go to it,
   edit its note in place, right-click to delete), search (Ctrl+F; results with context).
@@ -54,9 +60,13 @@ pages.
   They're kept in the app's data folder and look the same in the Apple app.
 - **Changes from other apps:** a file changed on disk is read again. If it changed here
   too and that isn't saved yet, a bar asks which version to keep.
-- **Print** with or without annotations, or with *Notes in margin*: each page beside a
-  margin where its annotations are written out (the print dialog's Annotations tab on
-  Windows, its Options tab on Linux).
+- **Print** (Ctrl+P) from the app's own dialog, with a preview: printer, copies, pages,
+  paper, two-sided and black & white, as far as the printer's driver offers them.
+  *Printer Settings…* has the rest of the driver's settings (tray, quality, stapling…):
+  the driver's own window on Windows, its options as CUPS lists them on Linux. With or
+  without annotations, or with *Notes in margin*: each page beside a margin where its
+  annotations are written out. *Save as PDF* there writes a flattened copy, the text
+  kept as text.
 - **Export Annotations** (File menu, Ctrl+Shift+E): a PDF with each page beside a margin
   where every note and edit is written out ("Replace “teh” → “the”"), numbered and tied
   to its mark by a line, or the same list as Markdown. As in the Apple app, numbers and
@@ -90,7 +100,7 @@ downloads version 1.5.0 with git when configuring. It needs Qt's private headers
 brew install qt mupdf ninja cmake
 cmake -S desktop -B desktop/build -G Ninja -DCMAKE_PREFIX_PATH="$(brew --prefix qt)" -DMUPDF_ROOT="$(brew --prefix mupdf)"
 cmake --build desktop/build
-open desktop/build/NoteIt.app
+open desktop/build/Postilla.app
 ```
 
 ### Linux (Debian/Ubuntu)
@@ -116,7 +126,7 @@ exactly this.
 ### Flatpak (Linux)
 
 ```bash
-flatpak-builder --user --install --force-clean build-flatpak desktop/flatpak/io.github.arielsboiardi.NoteIt.yml
+flatpak-builder --user --install --force-clean build-flatpak desktop/flatpak/io.github.arielsboiardi.Postilla.yml
 ```
 
 Needs `org.kde.Sdk//6.10` from Flathub. The manifest builds MuPDF from source and runs
@@ -130,7 +140,7 @@ cmake --build desktop/build && ctest --test-dir desktop/build --output-on-failur
 
 They use the PDFs in `tests/data/` (regenerate them with `tests/data/make-fixtures.sh`)
 and drive the real interface offscreen, with simulated mouse and keyboard input. Each
-suite also runs as on Windows (`*-other`) and Linux (`*-linux`): `NOTEIT_PLATFORM=windows`
+suite also runs as on Windows (`*-other`) and Linux (`*-linux`): `POSTILLA_PLATFORM=windows`
 (or `other`) or `=linux` makes a Mac build use those shortcuts, the ≡ menu and that
 system's window buttons in a frameless window, which also helps to try them by hand.
 
@@ -154,15 +164,15 @@ system's window buttons in a frameless window, which also helps to try them by h
 
 ## Checking the interface without a screen
 
-`NOTEIT_SNAPSHOT=out.png` saves the window after 2.5 s and quits:
+`POSTILLA_SNAPSHOT=out.png` saves the window after 2.5 s and quits:
 
 ```bash
-NOTEIT_SNAPSHOT=out.png QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software ./NoteIt file.pdf
+POSTILLA_SNAPSHOT=out.png QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software ./Postilla file.pdf
 ```
 
 ## License
 
-GPL-3.0-or-later, like the rest of NoteIt. MuPDF is licensed under the AGPL-3.0, so a
+GPL-3.0-or-later, like the rest of Postilla. MuPDF is licensed under the AGPL-3.0, so a
 build of this app that includes MuPDF is distributed under the AGPL-3.0 as a whole.
 QWindowKit is licensed under the Apache-2.0; Windows and Linux builds that include it
 must ship its licence notice.

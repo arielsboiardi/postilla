@@ -9,6 +9,12 @@ Item {
 
     default property alias content: row.data
     property real padding: 6
+    /// Where the row starts: the padding, unless the island is given a width of its own
+    /// and centres its row in it.
+    property real leading: padding
+    /// Cut the content off at the island's edges (the shadow isn't), for islands that
+    /// change size around their content.
+    property bool clipsContent: false
     property real radius: Theme.islandRadius
     property bool elevated: true
 
@@ -32,10 +38,15 @@ Item {
         border.width: 0.5
     }
 
-    Row {
-        id: row
-        anchors.verticalCenter: parent.verticalCenter
-        x: island.padding
-        spacing: 4
+    Item {
+        anchors.fill: parent
+        clip: island.clipsContent
+
+        Row {
+            id: row
+            anchors.verticalCenter: parent.verticalCenter
+            x: island.leading
+            spacing: 4
+        }
     }
 }

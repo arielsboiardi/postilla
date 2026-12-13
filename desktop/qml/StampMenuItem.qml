@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 import QtQuick.Templates as T
-import NoteIt
+import Postilla
 
 // A menu row showing a stamp's or signature's picture (a StampLibrary choice), with a
 // button to delete the user's own ones.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 import QtQuick.Effects
-import NoteIt
+import Postilla
 
 // A page's thumbnail with a soft shadow and its number underneath; selected pages get
 // an accent ring. Used by the sidebar and the page overview.

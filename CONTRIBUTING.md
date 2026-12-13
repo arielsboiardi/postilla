@@ -1,6 +1,6 @@
-# Contributing to NoteIt
+# Contributing to Postilla
 
-Thanks for your interest in improving NoteIt!
+Thanks for your interest in improving Postilla!
 
 ## Contributor License Agreement
 
@@ -8,7 +8,7 @@ Before a pull request can be merged, you need to sign the project's Contributor 
 Agreement (CLA). A bot will comment on your first pull request with a link; signing takes
 a minute and covers all your future contributions.
 
-**Why a CLA?** NoteIt is published under the GPL-3.0-or-later. The official builds are also
+**Why a CLA?** Postilla is published under the GPL-3.0-or-later. The official builds are also
 distributed through Apple's App Store, whose terms are not compatible with the GPL. The CLA
 lets the maintainer distribute your contribution in those builds as well. You keep the
 copyright to your work, and your contribution always remains available under the GPL.

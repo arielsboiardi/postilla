@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Postilla
+GenericName=PDF Annotator
+Comment=Read and annotate PDF files
+Exec=Postilla %F
+Icon=io.github.arielsboiardi.Postilla
+Terminal=false
+Categories=Office;Viewer;Graphics;
+MimeType=application/pdf;
+Keywords=pdf;annotate;highlight;reader;

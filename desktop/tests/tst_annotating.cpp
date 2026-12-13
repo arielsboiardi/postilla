@@ -29,11 +29,11 @@
 #include <QJSValue>
 #include <QtTest>
 
-Q_IMPORT_QML_PLUGIN(NoteItPlugin)
+Q_IMPORT_QML_PLUGIN(PostillaPlugin)
 
 namespace {
 
-const QString kText = QStringLiteral(NOTEIT_TEST_DATA "/text.pdf");
+const QString kText = QStringLiteral(POSTILLA_TEST_DATA "/text.pdf");
 // In text.pdf, line L has its baseline (187 + 17 (L - 1)) points from the top and starts
 // 72 points from the left.
 constexpr qreal kLeft = 72;
@@ -146,9 +146,9 @@ void AnnotatingTest::initTestCase()
 {
     QStandardPaths::setTestModeEnabled(true);
     QQuickStyle::setStyle(QStringLiteral("Basic"));
-    QCoreApplication::setOrganizationName(QStringLiteral("NoteIt"));
+    QCoreApplication::setOrganizationName(QStringLiteral("Postilla"));
     QCoreApplication::setOrganizationDomain(QStringLiteral("arielsboiardi.github.io"));
-    QCoreApplication::setApplicationName(QStringLiteral("NoteItTests"));
+    QCoreApplication::setApplicationName(QStringLiteral("PostillaTests"));
     QVERIFY(m_dir.isValid());
     // Keep the tests' settings away from the app's own.
     QSettings::setDefaultFormat(QSettings::IniFormat);
@@ -169,7 +169,7 @@ void AnnotatingTest::initTestCase()
     m_engine->addImageProvider(QStringLiteral("filethumb"), new FileThumbnailProvider);
     m_engine->addImageProvider(QStringLiteral("stamps"), new StampImageProvider);
     m_engine->setInitialProperties({{QStringLiteral("initialFile"), QUrl::fromLocalFile(m_path)}});
-    m_engine->loadFromModule("NoteIt", "Main");
+    m_engine->loadFromModule("Postilla", "Main");
     QVERIFY(!m_engine->rootObjects().isEmpty());
     m_window = qobject_cast<QQuickWindow *>(m_engine->rootObjects().constFirst());
     QVERIFY(m_window);
@@ -598,8 +598,8 @@ void AnnotatingTest::formatBarStylesArea()
     QVERIFY(qAbs(annotation(area)["opacity"].toReal() - 0.6) < 0.01);
     QVERIFY(qAbs(annotation(area)["fillOpacity"].toReal() - 0.3) < 0.01);
 
-    // NOTEIT_TEST_SNAPSHOT6=out.png saves what this looks like.
-    if (const QString path = qEnvironmentVariable("NOTEIT_TEST_SNAPSHOT6"); !path.isEmpty()) {
+    // POSTILLA_TEST_SNAPSHOT6=out.png saves what this looks like.
+    if (const QString path = qEnvironmentVariable("POSTILLA_TEST_SNAPSHOT6"); !path.isEmpty()) {
         QTest::qWait(400);
         m_window->grabWindow().save(path);
     }
@@ -683,8 +683,8 @@ void AnnotatingTest::areaToolFills()
     QVERIFY(qAbs(a["fillOpacity"].toReal() - 0.5) < 0.01);
     QVERIFY(qAbs(a["opacity"].toReal() - 1) < 0.01);
 
-    // NOTEIT_TEST_SNAPSHOT7=out.png saves what this looks like.
-    if (const QString path = qEnvironmentVariable("NOTEIT_TEST_SNAPSHOT7"); !path.isEmpty()) {
+    // POSTILLA_TEST_SNAPSHOT7=out.png saves what this looks like.
+    if (const QString path = qEnvironmentVariable("POSTILLA_TEST_SNAPSHOT7"); !path.isEmpty()) {
         QTest::qWait(400);
         m_window->grabWindow().save(path);
     }
@@ -847,21 +847,21 @@ QList<QPointF> AnnotatingTest::linePoints(int id)
 
 void AnnotatingTest::setPenStroke(const QString &stroke)
 {
-    QObject *settings = m_engine->singletonInstance<QObject *>("NoteIt", "AppSettings");
+    QObject *settings = m_engine->singletonInstance<QObject *>("Postilla", "AppSettings");
     QVERIFY(settings);
     settings->setProperty("penStroke", stroke);
 }
 
 void AnnotatingTest::setSetting(const char *name, const QString &value)
 {
-    QObject *settings = m_engine->singletonInstance<QObject *>("NoteIt", "AppSettings");
+    QObject *settings = m_engine->singletonInstance<QObject *>("Postilla", "AppSettings");
     QVERIFY(settings);
     settings->setProperty(name, value);
 }
 
 void AnnotatingTest::resetToolStyles()
 {
-    QObject *settings = m_engine->singletonInstance<QObject *>("NoteIt", "AppSettings");
+    QObject *settings = m_engine->singletonInstance<QObject *>("Postilla", "AppSettings");
     QVERIFY(settings);
     settings->setProperty("toolStylesJson", QStringLiteral("{}"));
 }
@@ -1052,8 +1052,8 @@ void AnnotatingTest::textToolPlacesAndTypes()
     QTRY_VERIFY(formatBar()->isVisible());
     QVERIFY(findItem(formatBar(), QStringLiteral("formatBold"))->isVisible());
 
-    // NOTEIT_TEST_SNAPSHOT8=out.png saves what typing looks like.
-    if (const QString path = qEnvironmentVariable("NOTEIT_TEST_SNAPSHOT8"); !path.isEmpty()) {
+    // POSTILLA_TEST_SNAPSHOT8=out.png saves what typing looks like.
+    if (const QString path = qEnvironmentVariable("POSTILLA_TEST_SNAPSHOT8"); !path.isEmpty()) {
         QTest::qWait(400);
         m_window->grabWindow().save(path);
     }
@@ -1112,7 +1112,7 @@ void AnnotatingTest::textBoxEditedInOneStep()
 {
     QVariantMap hello = textBoxes().first().toMap();
     const int id = hello["id"].toInt();
-    if (const QString path = qEnvironmentVariable("NOTEIT_TEST_SNAPSHOT10"); !path.isEmpty()) {
+    if (const QString path = qEnvironmentVariable("POSTILLA_TEST_SNAPSHOT10"); !path.isEmpty()) {
         QMetaObject::invokeMethod(m_pages, "select", Q_ARG(QVariant, 0), Q_ARG(QVariant, 0));
         QTest::qWait(600);
         m_window->grabWindow().save(path + QStringLiteral(".drawn.png"));
@@ -1122,9 +1122,9 @@ void AnnotatingTest::textBoxEditedInOneStep()
     QTRY_VERIFY(textEditor()->isVisible());
     QTRY_VERIFY(textInput()->hasActiveFocus());
     QCOMPARE(textInput()->property("text").toString(), QStringLiteral("Hello"));
-    // NOTEIT_TEST_SNAPSHOT10=out.png saves the editor over the box, to compare with the
-    // box as drawn (in NOTEIT_TEST_SNAPSHOT8's folder, drawn.png).
-    if (const QString path = qEnvironmentVariable("NOTEIT_TEST_SNAPSHOT10"); !path.isEmpty()) {
+    // POSTILLA_TEST_SNAPSHOT10=out.png saves the editor over the box, to compare with the
+    // box as drawn (in POSTILLA_TEST_SNAPSHOT8's folder, drawn.png).
+    if (const QString path = qEnvironmentVariable("POSTILLA_TEST_SNAPSHOT10"); !path.isEmpty()) {
         QTest::qWait(600);
         m_window->grabWindow().save(path);
     }
@@ -1218,12 +1218,12 @@ void AnnotatingTest::formatBarStylesText()
     QCOMPARE(toolStyle["size"].toReal(), 24.0);
     QVERIFY(toolStyle["italic"].toBool());
 
-    // NOTEIT_TEST_SNAPSHOT9=out.png saves what this looks like.
-    if (const QString path = qEnvironmentVariable("NOTEIT_TEST_SNAPSHOT9"); !path.isEmpty()) {
+    // POSTILLA_TEST_SNAPSHOT9=out.png saves what this looks like.
+    if (const QString path = qEnvironmentVariable("POSTILLA_TEST_SNAPSHOT9"); !path.isEmpty()) {
         QTest::qWait(600);
         m_window->grabWindow().save(path);
     }
-    if (const QString path = qEnvironmentVariable("NOTEIT_TEST_SNAPSHOT9"); !path.isEmpty()) {
+    if (const QString path = qEnvironmentVariable("POSTILLA_TEST_SNAPSHOT9"); !path.isEmpty()) {
         QMetaObject::invokeMethod(m_pages, "beginTextEdit", Q_ARG(QVariant, 0), Q_ARG(QVariant, id));
         QTest::qWait(600);
         m_window->grabWindow().save(path + QStringLiteral(".edit.png"));
@@ -1272,7 +1272,7 @@ void AnnotatingTest::formatBarChoosesAnyFont()
     QVariant tool;
     QMetaObject::invokeMethod(m_pages, "toolTextStyle", Q_RETURN_ARG(QVariant, tool));
     QCOMPARE(tool.toMap()["fontFamily"].toString(), QStringLiteral("Avenir Next"));
-    if (const QString path = qEnvironmentVariable("NOTEIT_TEST_SNAPSHOT11"); !path.isEmpty()) {
+    if (const QString path = qEnvironmentVariable("POSTILLA_TEST_SNAPSHOT11"); !path.isEmpty()) {
         search->setProperty("text", QString());
         QTest::qWait(600);
         m_window->grabWindow().save(path + QStringLiteral(".list.png"));
@@ -1288,8 +1288,8 @@ void AnnotatingTest::formatBarChoosesAnyFont()
              bold ? QStringLiteral("AvenirNext-Italic") : QStringLiteral("AvenirNext-BoldItalic"));
     QCOMPARE(style["fontFamily"].toString(), QStringLiteral("Avenir Next"));
 
-    // NOTEIT_TEST_SNAPSHOT11=out.png saves what this looks like.
-    if (const QString path = qEnvironmentVariable("NOTEIT_TEST_SNAPSHOT11"); !path.isEmpty()) {
+    // POSTILLA_TEST_SNAPSHOT11=out.png saves what this looks like.
+    if (const QString path = qEnvironmentVariable("POSTILLA_TEST_SNAPSHOT11"); !path.isEmpty()) {
         QTest::qWait(600);
         m_window->grabWindow().save(path);
         QMetaObject::invokeMethod(m_pages, "beginTextEdit", Q_ARG(QVariant, 0), Q_ARG(QVariant, id));
@@ -1359,8 +1359,8 @@ void AnnotatingTest::savesToFile()
     // The marks, drawings and notes, and two text boxes.
     QCOMPARE(saved->annotations(0).size(), 7);
 
-    // NOTEIT_TEST_SNAPSHOT=out.png saves what this looks like.
-    if (const QString path = qEnvironmentVariable("NOTEIT_TEST_SNAPSHOT"); !path.isEmpty()) {
+    // POSTILLA_TEST_SNAPSHOT=out.png saves what this looks like.
+    if (const QString path = qEnvironmentVariable("POSTILLA_TEST_SNAPSHOT"); !path.isEmpty()) {
         QTest::qWait(800);
         m_window->grabWindow().save(path);
     }
@@ -1542,8 +1542,8 @@ void AnnotatingTest::overviewMovesAndInsertsPages()
     for (int step = 1; step <= 10; ++step)
         QTest::mouseMove(m_window, from + (to - from) * step / 10);
     QTRY_COMPARE(overview->property("dropIndex").toInt(), 3);
-    // NOTEIT_TEST_SNAPSHOT_PAGES=out.png saves what the drag looks like.
-    if (const QString path = qEnvironmentVariable("NOTEIT_TEST_SNAPSHOT_PAGES"); !path.isEmpty()) {
+    // POSTILLA_TEST_SNAPSHOT_PAGES=out.png saves what the drag looks like.
+    if (const QString path = qEnvironmentVariable("POSTILLA_TEST_SNAPSHOT_PAGES"); !path.isEmpty()) {
         QTest::qWait(400);
         m_window->grabWindow().save(path);
     }
@@ -1584,7 +1584,7 @@ void AnnotatingTest::overviewMovesAndInsertsPages()
     QTRY_COMPARE(overview->property("selection").toList().size(), count);
 
     // Some pages of a file: the dialog asks which.
-    const QUrl source = QUrl::fromLocalFile(QStringLiteral(NOTEIT_TEST_DATA "/text.pdf"));
+    const QUrl source = QUrl::fromLocalFile(QStringLiteral(POSTILLA_TEST_DATA "/text.pdf"));
     QMetaObject::invokeMethod(overview, "chooseRange", Q_ARG(QVariant, QVariant(source)), Q_ARG(QVariant, 0));
     QObject *dialog = overview->findChild<QObject *>(QStringLiteral("pageRangeDialog"));
     QVERIFY(dialog);
@@ -1669,8 +1669,8 @@ void AnnotatingTest::asksWhenBothChanged()
     QVERIFY(banner);
     QTRY_VERIFY_WITH_TIMEOUT(banner->isVisible(), 5000);
 
-    // NOTEIT_TEST_SNAPSHOT2=out.png saves what this looks like.
-    if (const QString path = qEnvironmentVariable("NOTEIT_TEST_SNAPSHOT2"); !path.isEmpty()) {
+    // POSTILLA_TEST_SNAPSHOT2=out.png saves what this looks like.
+    if (const QString path = qEnvironmentVariable("POSTILLA_TEST_SNAPSHOT2"); !path.isEmpty()) {
         QTest::qWait(500);
         m_window->grabWindow().save(path);
     }
@@ -1694,8 +1694,8 @@ void AnnotatingTest::preferencesChangeSaving()
     QVERIFY(reload->property("checked").toBool());
     QVERIFY(m_document->autoReload());
 
-    // NOTEIT_TEST_SNAPSHOT3=out.png saves what this looks like.
-    if (const QString path = qEnvironmentVariable("NOTEIT_TEST_SNAPSHOT3"); !path.isEmpty()) {
+    // POSTILLA_TEST_SNAPSHOT3=out.png saves what this looks like.
+    if (const QString path = qEnvironmentVariable("POSTILLA_TEST_SNAPSHOT3"); !path.isEmpty()) {
         QTest::qWait(300);
         preferences->grabWindow().save(path);
     }
@@ -1724,8 +1724,8 @@ void AnnotatingTest::asksBeforeClosingUnsaved()
     QTRY_VERIFY(alert->property("opened").toBool());
     auto *content = alert->property("contentItem").value<QQuickItem *>();
 
-    // NOTEIT_TEST_SNAPSHOT4=out.png saves what this looks like.
-    if (const QString path = qEnvironmentVariable("NOTEIT_TEST_SNAPSHOT4"); !path.isEmpty()) {
+    // POSTILLA_TEST_SNAPSHOT4=out.png saves what this looks like.
+    if (const QString path = qEnvironmentVariable("POSTILLA_TEST_SNAPSHOT4"); !path.isEmpty()) {
         QTest::qWait(400);
         m_window->grabWindow().save(path);
     }
@@ -1754,8 +1754,8 @@ void AnnotatingTest::asksBeforeClosingUnsaved()
     QCOMPARE(buttons.size(), 4);
     QCOMPARE(buttons.at(1).toString(), QStringLiteral("Save a Copy…"));
 
-    // NOTEIT_TEST_SNAPSHOT5=out.png saves what this looks like.
-    if (const QString path = qEnvironmentVariable("NOTEIT_TEST_SNAPSHOT5"); !path.isEmpty()) {
+    // POSTILLA_TEST_SNAPSHOT5=out.png saves what this looks like.
+    if (const QString path = qEnvironmentVariable("POSTILLA_TEST_SNAPSHOT5"); !path.isEmpty()) {
         QTest::qWait(400);
         m_window->grabWindow().save(path);
     }

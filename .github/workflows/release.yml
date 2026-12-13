@@ -27,14 +27,16 @@ jobs:
         with:
           path: artifacts
 
+      # The names carry no version, so the README's download buttons
+      # (releases/latest/download/<name>) always fetch the newest release.
       - name: Name the files
         run: |
           mkdir dist
-          cp artifacts/NoteIt-macOS/NoteIt-macOS.zip "dist/NoteIt-$TAG-macOS.zip"
-          cp artifacts/NoteIt-x86_64.flatpak/NoteIt.flatpak "dist/NoteIt-$TAG-Linux-x86_64.flatpak"
-          cp artifacts/NoteIt-aarch64.flatpak/NoteIt.flatpak "dist/NoteIt-$TAG-Linux-aarch64.flatpak"
-          mv artifacts/NoteIt-Windows artifacts/NoteIt
-          (cd artifacts && zip -qr "../dist/NoteIt-$TAG-Windows-x64.zip" NoteIt)
+          cp artifacts/Postilla-macOS/Postilla-macOS.zip "dist/Postilla-macOS.zip"
+          cp artifacts/Postilla-x86_64.flatpak/Postilla.flatpak "dist/Postilla-Linux-x86_64.flatpak"
+          cp artifacts/Postilla-aarch64.flatpak/Postilla.flatpak "dist/Postilla-Linux-aarch64.flatpak"
+          mv artifacts/Postilla-Windows artifacts/Postilla
+          (cd artifacts && zip -qr "../dist/Postilla-Windows-x64.zip" Postilla)
           ls -l dist
 
       - name: Publish
@@ -44,14 +46,14 @@ jobs:
           cat > notes.md <<'NOTES'
           ## Downloads
 
-          - **macOS 15 or later:** `NoteIt-…-macOS.zip`. The app is not notarized yet: the first
+          - **macOS 15 or later:** `Postilla-macOS.zip`. The app is not notarized yet: the first
             time, open it, then allow it in System Settings ▸ Privacy & Security ▸ Open Anyway.
-          - **Windows 10 or later (x64):** `NoteIt-…-Windows-x64.zip`. Unzip it and run
-            `NoteIt\NoteIt.exe`. Not signed yet, so SmartScreen may ask: More info ▸ Run anyway.
-          - **Linux:** `NoteIt-…-Linux-x86_64.flatpak` for Intel and AMD processors,
-            `NoteIt-…-Linux-aarch64.flatpak` for ARM ones (`uname -m` says which). Install it
-            with `flatpak install --user NoteIt-…-Linux-<arch>.flatpak` (it fetches the KDE
+          - **Windows 10 or later (x64):** `Postilla-Windows-x64.zip`. Unzip it and run
+            `Postilla\Postilla.exe`. Not signed yet, so SmartScreen may ask: More info ▸ Run anyway.
+          - **Linux:** `Postilla-Linux-x86_64.flatpak` for Intel and AMD processors,
+            `Postilla-Linux-aarch64.flatpak` for ARM ones (`uname -m` says which). Install it
+            with `flatpak install --user Postilla-Linux-<arch>.flatpak` (it fetches the KDE
             runtime from Flathub).
           NOTES
           gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" \
-            --title "NoteIt $TAG" --notes-file notes.md --generate-notes --latest
+            --title "Postilla $TAG" --notes-file notes.md --generate-notes --latest

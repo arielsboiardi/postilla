@@ -1,0 +1,83 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Postilla for Linux as a Flatpak. Build it from the repository root with
+#   flatpak-builder --user --install --force-clean build-flatpak desktop/flatpak/io.github.arielsboiardi.Postilla.yml
+# (needs org.kde.Sdk//6.10 and org.kde.Platform//6.10 from Flathub). CI builds it in
+# .github/workflows/desktop.yml.
+id: io.github.arielsboiardi.Postilla
+runtime: org.kde.Platform
+runtime-version: '6.10'
+sdk: org.kde.Sdk
+command: Postilla
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --socket=cups
+  # Open tabs and recent files are reopened at launch, and files are watched for
+  # changes, so the app needs lasting access to where the PDFs are.
+  - --filesystem=home
+
+modules:
+  # MuPDF as one shared library. The libraries Qt also uses come from the runtime: a
+  # bundled copy of one would take the place of Qt's (Qt's JPEG reader then fails).
+  # The others are bundled.
+  - name: mupdf
+    buildsystem: simple
+    build-commands:
+      - make -j${FLATPAK_BUILDER_N_JOBS} shared=yes build=release HAVE_X11=no HAVE_GLUT=no HAVE_CURL=no
+        USE_SYSTEM_LIBJPEG=yes USE_SYSTEM_ZLIB=yes USE_SYSTEM_FREETYPE=yes USE_SYSTEM_HARFBUZZ=yes
+        prefix=/app install-libs
+      - install -Dm644 COPYING /app/share/licenses/io.github.arielsboiardi.Postilla/MuPDF-COPYING
+    cleanup:
+      - /include
+    sources:
+      - type: archive
+        url: https://mupdf.com/downloads/archive/mupdf-1.28.7-source.tar.gz
+        sha256: 4052527c5064dc15033f8c2d842665afd409be520c9f52945ef703e5dec9d3ea
+
+  # QWindowKit's build helper, at the commit QWindowKit 1.5.0 pins. Installed as its own
+  # module because QWindowKit, when it installs it in place, looks for it under another
+  # library folder than the SDK's CMake settings put it in. Only needed to build.
+  - name: qmsetup
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+    cleanup:
+      - '*'
+    sources:
+      - type: git
+        url: https://github.com/stdware/qmsetup.git
+        commit: 85c6c3c783be8af8d3f2fa492748a82da8ec9bad
+
+  - name: postilla
+    buildsystem: cmake-ninja
+    subdir: desktop
+    builddir: true
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DMUPDF_ROOT=/app
+      # QWindowKit from the source below: the build has no network.
+      - -DFETCHCONTENT_SOURCE_DIR_QWINDOWKIT=/run/build/postilla/qwindowkit-src
+    run-tests: true
+    build-options:
+      env:
+        CTEST_OUTPUT_ON_FAILURE: '1'
+    post-install:
+      - install -Dm644 /run/build/postilla/desktop/flatpak/io.github.arielsboiardi.Postilla.desktop /app/share/applications/io.github.arielsboiardi.Postilla.desktop
+      - install -Dm644 /run/build/postilla/apple/Postilla/Workspace/Assets.xcassets/AppIcon.appiconset/mac-256.png /app/share/icons/hicolor/256x256/apps/io.github.arielsboiardi.Postilla.png
+      - install -Dm644 /run/build/postilla/LICENSE /app/share/licenses/io.github.arielsboiardi.Postilla/LICENSE
+      - install -Dm644 /run/build/postilla/qwindowkit-src/LICENSE /app/share/licenses/io.github.arielsboiardi.Postilla/QWindowKit-LICENSE
+    sources:
+      - type: dir
+        path: ../..
+        skip:
+          - desktop/build
+          - apple/DerivedData
+          - build-flatpak
+          - .flatpak-builder
+      - type: git
+        url: https://github.com/stdware/qwindowkit.git
+        commit: 35e88f3655720ed0537c7dd1dde243bf4a70c94c # 1.5.0
+        dest: qwindowkit-src

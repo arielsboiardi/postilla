@@ -20,12 +20,12 @@
 #include <QtQml/qqmlextensionplugin.h>
 #include <QtTest>
 
-Q_IMPORT_QML_PLUGIN(NoteItPlugin)
+Q_IMPORT_QML_PLUGIN(PostillaPlugin)
 
 namespace {
 
-const QString kText = QStringLiteral(NOTEIT_TEST_DATA "/text.pdf");
-const QString kColumns = QStringLiteral(NOTEIT_TEST_DATA "/columns.pdf");
+const QString kText = QStringLiteral(POSTILLA_TEST_DATA "/text.pdf");
+const QString kColumns = QStringLiteral(POSTILLA_TEST_DATA "/columns.pdf");
 
 // In text.pdf, line L of every page has its baseline (187 + 17 (L - 1)) points from the
 // top and starts 72 points from the left, in 13 pt Times.
@@ -68,9 +68,9 @@ private:
 void SelectionTest::initTestCase()
 {
     QQuickStyle::setStyle(QStringLiteral("Basic"));
-    QCoreApplication::setOrganizationName(QStringLiteral("NoteIt"));
+    QCoreApplication::setOrganizationName(QStringLiteral("Postilla"));
     QCoreApplication::setOrganizationDomain(QStringLiteral("arielsboiardi.github.io"));
-    QCoreApplication::setApplicationName(QStringLiteral("NoteItTests"));
+    QCoreApplication::setApplicationName(QStringLiteral("PostillaTests"));
     // Keep the tests' settings (recents, open tabs) away from the app's own.
     QVERIFY(m_settingsDir.isValid());
     QSettings::setDefaultFormat(QSettings::IniFormat);
@@ -169,7 +169,7 @@ void SelectionTest::snapsToWords()
 void SelectionTest::unlocksWithPassword()
 {
     QString error;
-    const auto doc = MuDocument::open(QStringLiteral(NOTEIT_TEST_DATA "/locked.pdf"), &error);
+    const auto doc = MuDocument::open(QStringLiteral(POSTILLA_TEST_DATA "/locked.pdf"), &error);
     QVERIFY2(doc, qPrintable(error));
     QVERIFY(doc->needsPassword());
     QCOMPARE(doc->pageCount(), 0);
@@ -205,7 +205,7 @@ void SelectionTest::dragSelectsText()
     m_engine->addImageProvider(QStringLiteral("icon"), new IconProvider);
     m_engine->addImageProvider(QStringLiteral("filethumb"), new FileThumbnailProvider);
     m_engine->setInitialProperties({{QStringLiteral("initialFile"), QUrl::fromLocalFile(kText)}});
-    m_engine->loadFromModule("NoteIt", "Main");
+    m_engine->loadFromModule("Postilla", "Main");
     QVERIFY(!m_engine->rootObjects().isEmpty());
     m_window = qobject_cast<QQuickWindow *>(m_engine->rootObjects().constFirst());
     QVERIFY(m_window);
@@ -267,8 +267,8 @@ void SelectionTest::dragAcrossPages()
     QVERIFY(!selection()->rectsOnPage(0).isEmpty());
     QVERIFY(!selection()->rectsOnPage(1).isEmpty());
 
-    // NOTEIT_TEST_SNAPSHOT=out.png saves what this looks like.
-    if (const QString path = qEnvironmentVariable("NOTEIT_TEST_SNAPSHOT"); !path.isEmpty()) {
+    // POSTILLA_TEST_SNAPSHOT=out.png saves what this looks like.
+    if (const QString path = qEnvironmentVariable("POSTILLA_TEST_SNAPSHOT"); !path.isEmpty()) {
         QTest::qWait(800); // let the pages render
         m_window->grabWindow().save(path);
     }

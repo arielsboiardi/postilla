@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 import QtQuick.Controls.Basic
-import NoteIt
+import Postilla
 
 // The app's commands, with their shortcuts: shown in the menus (the menu bar on macOS,
 // the ≡ menu elsewhere), and their shortcuts work whether or not a menu is open.
@@ -48,7 +48,7 @@ QtObject {
         text: qsTr("Print…")
         shortcut: StandardKey.Print
         enabled: actions.hasDocument
-        onTriggered: actions.pane.document.print()
+        onTriggered: actions.window.printDocument(actions.pane.document)
     }
     property Action exportAnnotations: Action {
         text: qsTr("Export Annotations…")
@@ -68,7 +68,7 @@ QtObject {
         onTriggered: actions.window.showDocumentInfo()
     }
     property Action quit: Action {
-        text: qsTr("Quit NoteIt")
+        text: qsTr("Quit Postilla")
         shortcut: StandardKey.Quit
         // Through the window, which asks about unsaved changes first.
         onTriggered: actions.window.close()
@@ -156,7 +156,7 @@ QtObject {
         text: qsTr("Toggle Sidebar")
         shortcut: Shortcuts.sidebar
         enabled: actions.hasDocument
-        onTriggered: actions.pane.sidebarVisible = !actions.pane.sidebarVisible
+        onTriggered: actions.pane.toggleSidebar()
     }
     /// Windows and Linux: the menus in a bar above the tabs, or in the ≡ menu.
     property Action menuBar: Action {

@@ -322,11 +322,15 @@ public:
     /// they're written out; see AnnotationExport.h). The document isn't changed.
     Q_INVOKABLE bool exportAnnotations(const QUrl &url, const QString &format);
 
-    /// File ▸ Print, through the system's print dialog, which has a "Print annotations"
-    /// checkbox. Printing all pages to a PDF file writes a flattened copy instead (the
-    /// annotations drawn into the pages, the text kept as text). Emits saveFailed if it
-    /// can't print.
-    Q_INVOKABLE void print();
+    /// File ▸ Print, as chosen in the app's print dialog (PrintDialog.qml). `options`:
+    /// printer (its name), copies, side (two-sided: "none", "long" or "short" edge),
+    /// grayscale, paper (a paper name the printer lists), devMode (Windows: the driver's
+    /// own settings, from Printers::driverSettings), cupsOptions (Linux: { PPD option:
+    /// choice }, from Printers::driverOptions), pages (0-based; none for all),
+    /// annotations, notesInMargin (the proof Export Annotations makes, of those pages). With file (a URL) it writes a PDF instead: a
+    /// flattened copy of the pages (the annotations drawn in, the text kept as text), or
+    /// the proof. Emits saveFailed, and is false, if it can't.
+    Q_INVOKABLE bool print(const QVariantMap &options);
 
     /// The engine document, once it is ready (for C++ helpers like TextSelection).
     std::shared_ptr<MuDocument> engine() const { return m_status == Ready ? m_doc : nullptr; }

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="260" height="72" viewBox="0 0 260 72" role="img" aria-label="Download Postilla for Windows">
+  <title>Download Postilla for Windows</title>
+  <rect x="0.75" y="0.75" width="258.5" height="70.5" rx="12" fill="#F4ECDA" stroke="#3A2F25" stroke-width="1.5"/>
+  <circle cx="38" cy="36" r="17" fill="#3A2F25"/>
+  <path d="M38 26.5v15.5M31.5 36l6.5 6.5 6.5-6.5M30 46.5h16" fill="none" stroke="#F4ECDA" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="68" y="26" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="11" font-weight="600" letter-spacing="1.4" fill="#6B5D4D">DOWNLOAD FOR</text>
+  <text x="67" y="49" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="24" font-weight="700" fill="#2A211A">Windows</text>
+  <text x="68" y="63" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="10.5" fill="#6B5D4D">Windows 10 or later, x64</text>
+</svg>

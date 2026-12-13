@@ -39,13 +39,13 @@ public:
 };
 #endif
 
-// NOTEIT_PLATFORM=windows (or "other") or =linux makes a build behave as on that system
+// POSTILLA_PLATFORM=windows (or "other") or =linux makes a build behave as on that system
 // (shortcuts, the ≡ menu, the title bar and its window buttons), to try and test those
 // paths on another one.
 QString simulatedPlatform()
 {
     static const QString name = [] {
-        const QString value = qEnvironmentVariable("NOTEIT_PLATFORM");
+        const QString value = qEnvironmentVariable("POSTILLA_PLATFORM");
         if (value == QLatin1String("other") || value == QLatin1String("windows"))
             return QStringLiteral("windows");
         return value == QLatin1String("linux") ? value : QString();

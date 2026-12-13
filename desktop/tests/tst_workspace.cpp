@@ -11,6 +11,7 @@
 #include "SearchModel.h"
 #include "Workspace.h"
 #include "PageAppearance.h"
+#include "Printing.h"
 #include "engine/MuDocument.h"
 
 #include <QGuiApplication>
@@ -24,12 +25,25 @@
 #include <QtQml/qqmlextensionplugin.h>
 #include <QtTest>
 #include <QPointingDevice>
+#include <QPrinter>
 
-Q_IMPORT_QML_PLUGIN(NoteItPlugin)
+Q_IMPORT_QML_PLUGIN(PostillaPlugin)
 
 namespace {
-QString fixture(const char *name) { return QStringLiteral(NOTEIT_TEST_DATA "/") + QLatin1String(name); }
+QString fixture(const char *name) { return QStringLiteral(POSTILLA_TEST_DATA "/") + QLatin1String(name); }
 QUrl fixtureUrl(const char *name) { return QUrl::fromLocalFile(fixture(name)); }
+
+QQuickItem *findItem(QQuickItem *root, const QString &name)
+{
+    if (!root)
+        return nullptr;
+    if (root->objectName() == name)
+        return root;
+    for (QQuickItem *child : root->childItems())
+        if (QQuickItem *found = findItem(child, name))
+            return found;
+    return nullptr;
+}
 }
 
 class WorkspaceTest : public QObject
@@ -65,6 +79,8 @@ private slots:
     void loupeFollowsPointer();
     void documentInfo();
     void menus();
+    void printDialog();
+    void printerSettings();
     void wheelZoom();
     void windowButtons();
     void menuBarSetting();
@@ -86,9 +102,9 @@ private:
 void WorkspaceTest::initTestCase()
 {
     QQuickStyle::setStyle(QStringLiteral("Basic"));
-    QCoreApplication::setOrganizationName(QStringLiteral("NoteIt"));
+    QCoreApplication::setOrganizationName(QStringLiteral("Postilla"));
     QCoreApplication::setOrganizationDomain(QStringLiteral("arielsboiardi.github.io"));
-    QCoreApplication::setApplicationName(QStringLiteral("NoteItTests"));
+    QCoreApplication::setApplicationName(QStringLiteral("PostillaTests"));
     QVERIFY(m_settingsDir.isValid());
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_settingsDir.path());
@@ -300,7 +316,7 @@ void WorkspaceTest::loadInterface(const QUrl &file)
     m_engine->addImageProvider(QStringLiteral("icon"), new IconProvider);
     m_engine->addImageProvider(QStringLiteral("filethumb"), new FileThumbnailProvider);
     m_engine->setInitialProperties({{QStringLiteral("initialFile"), file}});
-    m_engine->loadFromModule("NoteIt", "Main");
+    m_engine->loadFromModule("Postilla", "Main");
     QVERIFY(!m_engine->rootObjects().isEmpty());
     m_window = qobject_cast<QQuickWindow *>(m_engine->rootObjects().constFirst());
     QVERIFY(m_window);
@@ -507,7 +523,7 @@ void WorkspaceTest::pageColours()
     QVERIFY(button);
     QCOMPARE(button->property("menu").value<QObject *>()->property("count").toInt(), 6);
     QMetaObject::invokeMethod(button, "clicked");
-    QObject *settings = m_engine->singletonInstance<QObject *>("NoteIt", "AppSettings");
+    QObject *settings = m_engine->singletonInstance<QObject *>("Postilla", "AppSettings");
     QCOMPARE(settings->property("pageAppearance").toString(), QStringLiteral("dark"));
     const auto colourKey = Platform::isMac() ? (Qt::ControlModifier | Qt::MetaModifier) : (Qt::ControlModifier | Qt::ShiftModifier);
     QTest::keyClick(m_window, Qt::Key_I, colourKey);
@@ -519,7 +535,7 @@ void WorkspaceTest::twoPageLayouts()
     loadInterface(fixtureUrl("text.pdf"));
     QTRY_VERIFY(pane() && pane()->property("ready").toBool());
     QQuickItem *v = view();
-    QObject *settings = m_engine->singletonInstance<QObject *>("NoteIt", "AppSettings");
+    QObject *settings = m_engine->singletonInstance<QObject *>("Postilla", "AppSettings");
     const auto rows = [v] { return v->property("count").toInt(); };
     const auto pointOf = [v](int page) {
         QVariant point;
@@ -576,7 +592,7 @@ void WorkspaceTest::pageOverview()
     QCOMPARE(overview->property("selection").toList(), (QVariantList{0, 3}));
     QMetaObject::invokeMethod(overview, "click", Q_ARG(QVariant, 5), Q_ARG(QVariant, int(Qt::ShiftModifier)));
     QCOMPARE(overview->property("selection").toList(), (QVariantList{3, 4, 5}));
-    if (const QByteArray out = qgetenv("NOTEIT_TEST_SNAPSHOT"); !out.isEmpty()) {
+    if (const QByteArray out = qgetenv("POSTILLA_TEST_SNAPSHOT"); !out.isEmpty()) {
         QTest::qWait(1500);
         m_window->grabWindow().save(QString::fromLocal8Bit(out) + QStringLiteral("-overview.png"));
     }
@@ -648,7 +664,7 @@ void WorkspaceTest::linkHoverAndClick()
     QVERIFY(!preview->isVisible());
     QTRY_VERIFY(preview->isVisible());
     QCOMPARE(preview->property("preview").toMap().value("caption").toString(), QStringLiteral("Reference 2 · page 2"));
-    if (const QByteArray out = qgetenv("NOTEIT_TEST_SNAPSHOT"); !out.isEmpty()) {
+    if (const QByteArray out = qgetenv("POSTILLA_TEST_SNAPSHOT"); !out.isEmpty()) {
         QTest::qWait(800);
         m_window->grabWindow().save(QString::fromLocal8Bit(out) + QStringLiteral("-link.png"));
     }
@@ -684,7 +700,7 @@ void WorkspaceTest::loupeFollowsPointer()
     const QPointF centre = loupe->mapToScene(QPointF(loupe->width() / 2, loupe->height() / 2));
     QVERIFY2(qAbs(centre.x() - target.x() - 1) < 1.5 && qAbs(centre.y() - target.y()) < 1.5,
              qPrintable(QStringLiteral("%1,%2").arg(centre.x()).arg(centre.y())));
-    if (const QByteArray out = qgetenv("NOTEIT_TEST_SNAPSHOT"); !out.isEmpty()) {
+    if (const QByteArray out = qgetenv("POSTILLA_TEST_SNAPSHOT"); !out.isEmpty()) {
         QTest::qWait(800);
         m_window->grabWindow().save(QString::fromLocal8Bit(out) + QStringLiteral("-loupe.png"));
     }
@@ -725,7 +741,7 @@ void WorkspaceTest::documentInfo()
     QTest::keyClick(m_window, Qt::Key_I, Qt::ControlModifier);
     QTRY_VERIFY(info->isVisible());
     QCOMPARE(info->property("sections").toList().size(), 3);
-    if (const QByteArray out = qgetenv("NOTEIT_TEST_SNAPSHOT"); !out.isEmpty()) {
+    if (const QByteArray out = qgetenv("POSTILLA_TEST_SNAPSHOT"); !out.isEmpty()) {
         QTest::qWait(300);
         info->grabWindow().save(QString::fromLocal8Bit(out) + QStringLiteral("-info.png"));
     }
@@ -764,13 +780,207 @@ void WorkspaceTest::menus()
         QTest::keyClick(m_window, Qt::Key_Down);
         QTest::keyClick(m_window, Qt::Key_Down);
         QTest::keyClick(m_window, Qt::Key_Right);
-        if (const QByteArray out = qgetenv("NOTEIT_TEST_SNAPSHOT"); !out.isEmpty()) {
+        if (const QByteArray out = qgetenv("POSTILLA_TEST_SNAPSHOT"); !out.isEmpty()) {
             QTest::qWait(500);
             m_window->grabWindow().save(QString::fromLocal8Bit(out) + QStringLiteral("-menu.png"));
         }
         QTest::keyClick(m_window, Qt::Key_Escape);
         QTest::keyClick(m_window, Qt::Key_Escape);
     }
+}
+
+void WorkspaceTest::printDialog()
+{
+    // File ▸ Print opens the app's own dialog, with a preview and the annotation options.
+    loadInterface(fixtureUrl("text.pdf"));
+    QTRY_VERIFY(pane() && pane()->property("ready").toBool());
+    PdfDocument *document = workspace()->currentDocument();
+    QVERIFY(document);
+    QVERIFY(document->addNote(0, QPointF(100, 100), QColor(255, 209, 26), QStringLiteral("Printed note")) > 0);
+
+    QObject *dialog = m_window->findChild<QObject *>(QStringLiteral("printDialog"));
+    QVERIFY(dialog);
+    QTest::keyClick(m_window, Qt::Key_P, Qt::ControlModifier);
+    QTRY_VERIFY(dialog->property("opened").toBool());
+    QQuickItem *root = m_window->contentItem();
+    auto *preview = findItem(root, QStringLiteral("printPreview"));
+    QVERIFY(preview);
+    QTRY_COMPARE(preview->property("status").toInt(), 1); // Image.Ready
+    QVERIFY(preview->property("source").toString().contains(QStringLiteral("print=annotated")));
+
+    // Notes in margin: the preview is the proof's page, wider than the page.
+    auto *margin = findItem(root, QStringLiteral("printNotesInMargin"));
+    auto *annotations = findItem(root, QStringLiteral("printAnnotations"));
+    QVERIFY(margin && annotations);
+    QVERIFY(margin->isEnabled());
+    const auto click = [&](QQuickItem *item) {
+        QTest::mouseClick(m_window, Qt::LeftButton, {}, item->mapToScene(QPointF(item->width() - 10, item->height() / 2)).toPoint());
+    };
+    click(margin);
+    QTRY_VERIFY(preview->property("source").toString().contains(QStringLiteral("print=margin")));
+    QTRY_COMPARE(preview->property("status").toInt(), 1);
+    const QSizeF painted(preview->property("paintedWidth").toReal(), preview->property("paintedHeight").toReal());
+    QVERIFY2(painted.width() > painted.height(), qPrintable(QStringLiteral("%1×%2").arg(painted.width()).arg(painted.height())));
+    // Without annotations, Notes in margin can't be chosen.
+    click(annotations);
+    QTRY_VERIFY(!margin->isEnabled());
+    QVERIFY(preview->property("source").toString().contains(QStringLiteral("print=plain")));
+    click(annotations);
+    QTRY_VERIFY(margin->isEnabled());
+
+    // Some pages: the preview steps through those.
+    auto *pages = findItem(root, QStringLiteral("printPages"));
+    QVERIFY(pages);
+    click(pages);
+    QTRY_VERIFY(pages->hasActiveFocus());
+    for (const char c : { '2', '-', '3' })
+        QTest::keyClick(m_window, c);
+    QCOMPARE(dialog->property("pages").toList(), (QVariantList { 1, 2 }));
+    auto *next = findItem(root, QStringLiteral("printNextPage"));
+    QVERIFY(next);
+    QTRY_VERIFY(next->isEnabled());
+    QTest::mouseClick(m_window, Qt::LeftButton, {}, next->mapToScene(QPointF(next->width() / 2, next->height() / 2)).toPoint());
+    QTRY_COMPARE(dialog->property("previewIndex").toInt(), 1);
+    QVERIFY(!next->isEnabled());
+    if (const QByteArray out = qgetenv("POSTILLA_TEST_SNAPSHOT"); !out.isEmpty()) {
+        QTest::qWait(500);
+        m_window->grabWindow().save(QString::fromLocal8Bit(out) + QStringLiteral("-print.png"));
+    }
+    QTest::keyClick(m_window, Qt::Key_Escape);
+    QTRY_VERIFY(!dialog->property("opened").toBool());
+
+    // Save as PDF: the chosen pages, flattened, the text kept as text; or their proof.
+    QTemporaryDir dir;
+    QString error;
+    const QString flat = dir.filePath(QStringLiteral("flat.pdf"));
+    QVERIFY(document->print({ { "file", QUrl::fromLocalFile(flat) }, { "pages", QVariantList { 0, 2 } },
+                              { "annotations", true }, { "notesInMargin", false } }));
+    auto saved = MuDocument::open(flat, &error);
+    QVERIFY2(saved, qPrintable(error));
+    QCOMPARE(saved->pageCount(), 2);
+    QVERIFY(saved->annotations(0).isEmpty()); // drawn into the page
+    QVERIFY(!saved->textInRect(1, QRectF(QPointF(), saved->pageSize(1))).isEmpty());
+
+    const QString proof = dir.filePath(QStringLiteral("proof.pdf"));
+    QVERIFY(document->print({ { "file", QUrl::fromLocalFile(proof) }, { "pages", QVariantList { 0 } },
+                              { "annotations", true }, { "notesInMargin", true } }));
+    saved = MuDocument::open(proof, &error);
+    QVERIFY2(saved, qPrintable(error));
+    QVERIFY(saved->pageSize(0).width() > document->pageSize(0).width());
+    QVERIFY(saved->textInRect(0, QRectF(QPointF(), saved->pageSize(0))).contains(QStringLiteral("Printed note")));
+
+    // Black & white: the pages are drawn in grey, whatever the driver does with colour.
+    // (The page's heading is blue.)
+    const auto heading = [&](bool grayscale) -> QColor {
+        const QString path = dir.filePath(grayscale ? QStringLiteral("grey.pdf") : QStringLiteral("colour.pdf"));
+        {
+            QPrinter printer(QPrinter::HighResolution);
+            printer.setOutputFormat(QPrinter::PdfFormat);
+            printer.setOutputFileName(path);
+            printer.setColorMode(grayscale ? QPrinter::GrayScale : QPrinter::Color);
+            if (!Printing::printPages(*document->engine(), printer, { 0 }, &error))
+                return {};
+        }
+        const auto printed = MuDocument::open(path, &error);
+        if (!printed)
+            return {};
+        const QImage image = printed->render(0, 1, &error);
+        // The darkest pixel of the top quarter: the heading's.
+        QColor darkest = Qt::white;
+        for (int y = 0; y < image.height() / 4; ++y)
+            for (int x = 0; x < image.width(); ++x)
+                if (qGray(image.pixel(x, y)) < qGray(darkest.rgb()))
+                    darkest = image.pixelColor(x, y);
+        return darkest;
+    };
+    const QColor colour = heading(false);
+    QVERIFY2(colour.isValid() && colour.blue() > colour.red() + 60, qPrintable(colour.name()));
+    const QColor grey = heading(true);
+    QVERIFY2(grey.isValid() && std::abs(grey.red() - grey.blue()) < 6 && grey.blue() < 200, qPrintable(grey.name()));
+}
+
+void WorkspaceTest::printerSettings()
+{
+#ifdef POSTILLA_HAS_CUPS
+    // Linux: the driver's options as its PPD lists them, but for what the dialog has
+    // controls of its own for (paper, two-sided, colour) and the installed hardware.
+    QVariantMap options = Printing::ppdOptions(fixture("printer.ppd"));
+    QStringList keys;
+    for (const QVariant &group : options.value("groups").toList())
+        for (const QVariant &option : group.toMap().value("options").toList())
+            keys << option.toMap().value("key").toString();
+    QCOMPARE(keys, (QStringList { "InputSlot", "cupsPrintQuality", "Staple" }));
+    QCOMPARE(options.value("grayModel").toString(), QStringLiteral("Gray"));
+    const QVariantMap tray = options.value("groups").toList().at(0).toMap().value("options").toList().at(0).toMap();
+    QCOMPARE(tray.value("title").toString(), QStringLiteral("Paper Source"));
+    QCOMPARE(tray.value("default").toString(), QStringLiteral("Auto"));
+    QCOMPARE(tray.value("choices").toList().size(), 3);
+    // The user's own defaults (lpoptions) are the defaults shown.
+    options = Printing::ppdOptions(fixture("printer.ppd"), { { "InputSlot", "Manual" } });
+    QCOMPARE(options.value("groups").toList().at(0).toMap().value("options").toList().at(0).toMap()
+                 .value("default").toString(), QStringLiteral("Manual"));
+#endif
+
+    // The window drawn from them: what's chosen there, other than the defaults, goes with
+    // the job, the driver's grey colour model too for Black & white.
+    loadInterface(fixtureUrl("text.pdf"));
+    QTRY_VERIFY(pane() && pane()->property("ready").toBool());
+    QObject *dialog = m_window->findChild<QObject *>(QStringLiteral("printDialog"));
+    QVERIFY(dialog);
+    QTest::keyClick(m_window, Qt::Key_P, Qt::ControlModifier);
+    QTRY_VERIFY(dialog->property("opened").toBool());
+    if (Platform::isMac() && qEnvironmentVariableIsEmpty("POSTILLA_PLATFORM"))
+        return; // (The Windows and Linux dialog is what's tested here.)
+    const auto choice = [](const char *key, const char *title) {
+        return QVariantMap { { "key", key }, { "title", title } };
+    };
+    const QVariantMap driver {
+        { "groups", QVariantList {
+            QVariantMap { { "title", "General" }, { "options", QVariantList {
+                QVariantMap { { "key", "InputSlot" }, { "title", "Paper Source" }, { "boolean", false }, { "default", "Auto" },
+                              { "choices", QVariantList { choice("Auto", "Automatic"), choice("Tray1", "Tray 1") } } } } } },
+            QVariantMap { { "title", "Finishing" }, { "options", QVariantList {
+                QVariantMap { { "key", "Staple" }, { "title", "Staple" }, { "boolean", true }, { "default", "False" },
+                              { "choices", QVariantList { choice("True", "Yes"), choice("False", "No") } } } } } } } },
+        { "grayModel", "Gray" } };
+    dialog->setProperty("printer", QStringLiteral("Test Printer"));
+    dialog->setProperty("driverOptions", driver);
+    QTRY_VERIFY(dialog->property("hasDriverSettings").toBool());
+    QQuickItem *root = m_window->contentItem();
+    QQuickItem *button = findItem(root, QStringLiteral("printerSettings"));
+    QVERIFY(button);
+    QTRY_VERIFY(button->isVisible());
+    const auto click = [&](QQuickItem *item) {
+        QTest::mouseClick(m_window, Qt::LeftButton, {}, item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint());
+    };
+    // Windows: the button opens the driver's own window instead (for a real printer).
+    if (Printers::hasDriverWindow()) {
+        QTest::keyClick(m_window, Qt::Key_Escape);
+        return;
+    }
+    // (Its button has only just appeared, and the column moves to make room.)
+    QMetaObject::invokeMethod(dialog, "showDriverSettings");
+    QObject *panel = m_window->findChild<QObject *>(QStringLiteral("printerSettingsPanel"));
+    QVERIFY(panel);
+    QTRY_VERIFY(panel->property("opened").toBool());
+    QQuickItem *staple = nullptr;
+    QTRY_VERIFY((staple = findItem(root, QStringLiteral("driver:Staple"))) && staple->width() > 0);
+    click(staple);
+    QTRY_COMPARE(panel->property("edits").toMap().value("Staple").toString(), QStringLiteral("True"));
+    if (const QByteArray out = qgetenv("POSTILLA_TEST_SNAPSHOT"); !out.isEmpty()) {
+        QTest::qWait(300);
+        m_window->grabWindow().save(QString::fromLocal8Bit(out) + QStringLiteral("-printer-settings.png"));
+    }
+    click(findItem(root, QStringLiteral("printerSettingsDone")));
+    QTRY_VERIFY(!panel->property("opened").toBool());
+    QCOMPARE(dialog->property("cupsChoices").toMap(), (QVariantMap { { "Staple", "True" } }));
+
+    // What the dialog hands to print().
+    dialog->setProperty("grayscale", true);
+    QVariant sent;
+    QMetaObject::invokeMethod(dialog, "printOptions", Q_RETURN_ARG(QVariant, sent));
+    QCOMPARE(sent.toMap().value("cupsOptions").toMap(), (QVariantMap { { "Staple", "True" }, { "ColorModel", "Gray" } }));
+    QTest::keyClick(m_window, Qt::Key_Escape);
 }
 
 void WorkspaceTest::wheelZoom()
@@ -897,7 +1107,7 @@ void WorkspaceTest::windowButtons()
     QTest::mouseClick(m_window, Qt::LeftButton, {}, centre(maximize));
     QTRY_COMPARE(m_window->visibility(), QWindow::Windowed);
 
-    if (const QByteArray out = qgetenv("NOTEIT_TEST_SNAPSHOT"); !out.isEmpty()) {
+    if (const QByteArray out = qgetenv("POSTILLA_TEST_SNAPSHOT"); !out.isEmpty()) {
         QTest::mouseMove(m_window, centre(close));
         QTest::qWait(500);
         m_window->grabWindow().save(QString::fromLocal8Bit(out) + QStringLiteral("-titlebar.png"));
@@ -959,7 +1169,7 @@ void WorkspaceTest::menuBarSetting()
         if (item == current)
             QVERIFY(menu->property("widestItem").toReal() > 0);
     }
-    if (const QByteArray out = qgetenv("NOTEIT_TEST_SNAPSHOT"); !out.isEmpty()) {
+    if (const QByteArray out = qgetenv("POSTILLA_TEST_SNAPSHOT"); !out.isEmpty()) {
         QTest::qWait(400);
         m_window->grabWindow().save(QString::fromLocal8Bit(out) + QStringLiteral("-menubar.png"));
     }
@@ -1140,7 +1350,7 @@ void WorkspaceTest::presentationPointer()
     auto *image = presentation->findChild<QQuickItem *>(QStringLiteral("presentationPage"));
     QVERIFY(image);
     QTRY_COMPARE(image->property("status").toInt(), 1); // Image.Ready
-    if (const QByteArray out = qgetenv("NOTEIT_TEST_SNAPSHOT"); !out.isEmpty()) {
+    if (const QByteArray out = qgetenv("POSTILLA_TEST_SNAPSHOT"); !out.isEmpty()) {
         type(presentation, "2");
         presentation->grabWindow().save(QString::fromLocal8Bit(out) + QStringLiteral("-presentation.png"));
         QTest::keyClick(presentation, Qt::Key_Escape);

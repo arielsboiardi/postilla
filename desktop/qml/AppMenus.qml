@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 import QtQuick.Controls.Basic
-import NoteIt
+import Postilla
 
 // File, Edit, View, Annotate and Window, as in the Apple app. Main puts them in the menu
 // bar on macOS and in the ≡ menu at the end of the tab bar elsewhere.

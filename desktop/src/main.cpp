@@ -17,28 +17,30 @@
 #include <QtQml/qqmlextensionplugin.h>
 
 // The QML module is a static library; this links its types into the app.
-Q_IMPORT_QML_PLUGIN(NoteItPlugin)
+Q_IMPORT_QML_PLUGIN(PostillaPlugin)
 
 int main(int argc, char *argv[])
 {
-    // QApplication, not QGuiApplication: the system's print dialog is a widget.
+    // QApplication, not QGuiApplication: printing (Qt's PrintSupport) is built on Widgets.
     QApplication app(argc, argv);
 #ifdef Q_OS_MACOS
     // Trying the Windows and Linux interface on a Mac: keep their menu bar in the window.
     if (!Platform::isMac())
         QCoreApplication::setAttribute(Qt::AA_DontUseNativeMenuBar);
 #endif
-    QGuiApplication::setApplicationName(QStringLiteral("NoteIt"));
-    QGuiApplication::setApplicationDisplayName(QStringLiteral("NoteIt"));
-    QGuiApplication::setOrganizationName(QStringLiteral("NoteIt"));
-    // Settings live under io.github.arielsboiardi.NoteIt on macOS (the Apple app's own are
+    // The application and organization names place the settings (recents, open tabs,
+    // preferences) and the saved signatures and stamps on disk.
+    QGuiApplication::setApplicationName(QStringLiteral("Postilla"));
+    QGuiApplication::setApplicationDisplayName(QStringLiteral("Postilla"));
+    QGuiApplication::setOrganizationName(QStringLiteral("Postilla"));
+    // Settings live under io.github.arielsboiardi.Postilla on macOS (the Apple app's own are
     // separate: a sandboxed app keeps them in its container).
     QGuiApplication::setOrganizationDomain(QStringLiteral("arielsboiardi.github.io"));
     // The app's ID on Linux: Wayland matches the window to its .desktop file and icon by it.
-    QGuiApplication::setDesktopFileName(QStringLiteral("io.github.arielsboiardi.NoteIt"));
+    QGuiApplication::setDesktopFileName(QStringLiteral("io.github.arielsboiardi.Postilla"));
 
     // For automated checks: keep settings (recents, open tabs) in a throwaway folder.
-    if (const QString dir = qEnvironmentVariable("NOTEIT_SETTINGS_DIR"); !dir.isEmpty()) {
+    if (const QString dir = qEnvironmentVariable("POSTILLA_SETTINGS_DIR"); !dir.isEmpty()) {
         QSettings::setDefaultFormat(QSettings::IniFormat);
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir);
     }
@@ -60,10 +62,10 @@ int main(int argc, char *argv[])
 
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app,
                      [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
-    engine.loadFromModule("NoteIt", "Main");
+    engine.loadFromModule("Postilla", "Main");
 
-    // For automated checks: NOTEIT_SNAPSHOT=out.png saves the window after a moment and quits.
-    const QString snapshot = qEnvironmentVariable("NOTEIT_SNAPSHOT");
+    // For automated checks: POSTILLA_SNAPSHOT=out.png saves the window after a moment and quits.
+    const QString snapshot = qEnvironmentVariable("POSTILLA_SNAPSHOT");
     if (!snapshot.isEmpty() && !engine.rootObjects().isEmpty()) {
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
         QTimer::singleShot(2500, &app, [window, snapshot] {

@@ -23,9 +23,10 @@
 #include <QImage>
 #include <QLocale>
 #include <QMimeData>
+#include <QPageSize>
 #include <QPrinter>
+#include <QPrinterInfo>
 #include <QRegularExpression>
-#include <QSettings>
 #include <QTimeZone>
 
 #include <algorithm>
@@ -1735,57 +1736,90 @@ bool PdfDocument::exportAnnotations(const QUrl &url, const QString &format)
     return true;
 }
 
-void PdfDocument::print()
+bool PdfDocument::print(const QVariantMap &options)
 {
     const auto doc = engine();
     if (!doc || doc->pageCount() == 0)
-        return;
-    QPrinter printer(QPrinter::HighResolution);
-    printer.setDocName(title());
-    // The checkbox starts as it was left.
-    static const QString kAnnotationsKey = QStringLiteral("printAnnotations");
-    static const QString kMarginKey = QStringLiteral("printNotesInMargin");
-    Printing::Choice choice;
-    choice.annotations = QSettings().value(kAnnotationsKey, true).toBool();
-    choice.notesInMargin = QSettings().value(kMarginKey, false).toBool();
-    if (!Printing::ask(printer, doc->pageCount(), &choice))
-        return;
-    QSettings().setValue(kAnnotationsKey, choice.annotations);
-    QSettings().setValue(kMarginKey, choice.notesInMargin);
-
-    if (choice.annotations && choice.notesInMargin) {
-        // The proof Export Annotations makes, of the chosen pages, printed whole.
-        QString error;
-        const QByteArray data = AnnotationExport::marginPdf(*doc, &error, choice.allPages ? QList<int>() : choice.pages);
-        bool ok = !data.isEmpty();
-        if (ok && printer.outputFormat() == QPrinter::PdfFormat && !printer.outputFileName().isEmpty()) {
-            QFile file(printer.outputFileName());
-            ok = file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(data) == data.size();
-            if (!ok)
-                error = file.errorString();
-        } else if (ok) {
-            const auto proof = MuDocument::openData(data, &error);
-            QList<int> all;
-            for (int i = 0; proof && i < proof->pageCount(); ++i)
-                all << i;
-            ok = proof && Printing::printPages(*proof, printer, all, &error);
-        }
-        if (!ok)
-            emit saveFailed(error.isEmpty() ? tr("The document couldn't be printed.")
-                                            : tr("The document couldn't be printed: %1").arg(error));
-        return;
-    }
+        return false;
+    const auto option = [&](const char *key) { return options.value(QLatin1String(key)); };
+    const bool annotations = option("annotations").toBool();
+    const bool notesInMargin = annotations && option("notesInMargin").toBool();
+    QList<int> pages;
+    for (const QVariant &page : option("pages").toList())
+        if (page.toInt() >= 0 && page.toInt() < doc->pageCount())
+            pages << page.toInt();
+    const bool allPages = pages.isEmpty();
+    if (allPages)
+        for (int i = 0; i < doc->pageCount(); ++i)
+            pages << i;
+    const QUrl file = option("file").toUrl();
 
     QString error;
-    bool ok;
-    if (printer.outputFormat() == QPrinter::PdfFormat && !printer.outputFileName().isEmpty()
-        && choice.allPages)
-        ok = doc->saveFlattened(printer.outputFileName(), &error, choice.annotations);
-    else
-        ok = Printing::printPages(*doc, printer, choice.pages, &error, choice.annotations);
-    if (!ok)
+    const auto failed = [&] {
         emit saveFailed(error.isEmpty() ? tr("The document couldn't be printed.")
                                         : tr("The document couldn't be printed: %1").arg(error));
+        return false;
+    };
+
+    // Save as PDF: written as a file would be, the text kept as text.
+    if (file.isValid()) {
+        const QString path = file.toLocalFile();
+        if (notesInMargin) {
+            // The proof Export Annotations makes, of the chosen pages.
+            const QByteArray data = AnnotationExport::marginPdf(*doc, &error, allPages ? QList<int>() : pages);
+            QFile out(path);
+            if (data.isEmpty())
+                return failed();
+            if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate) || out.write(data) != data.size()) {
+                error = out.errorString();
+                return failed();
+            }
+            return true;
+        }
+        std::shared_ptr<MuDocument> chosen = doc;
+        if (!allPages) {
+            chosen = MuDocument::openData(doc->pagesAsPdf(pages), &error);
+            if (!chosen)
+                return failed();
+        }
+        return chosen->saveFlattened(path, &error, annotations) || failed();
+    }
+
+    // Made first, so the printer is done with them before they go.
+    Printing::DriverSettings driverSettings(options);
+    QPrinter printer(QPrinter::HighResolution);
+    printer.setPrinterName(option("printer").toString());
+    if (!printer.isValid()) {
+        error = tr("The printer isn't available.");
+        return failed();
+    }
+    driverSettings.applyTo(printer);
+    printer.setDocName(title());
+    printer.setCopyCount(std::max(1, option("copies").toInt()));
+    printer.setCollateCopies(true);
+    const QString side = option("side").toString();
+    printer.setDuplex(side == QLatin1String("long") ? QPrinter::DuplexLongSide
+                      : side == QLatin1String("short") ? QPrinter::DuplexShortSide : QPrinter::DuplexNone);
+    printer.setColorMode(option("grayscale").toBool() ? QPrinter::GrayScale : QPrinter::Color);
+    const QString paper = option("paper").toString();
+    for (const QPageSize &size : QPrinterInfo::printerInfo(printer.printerName()).supportedPageSizes())
+        if (size.name() == paper) {
+            printer.setPageSize(size);
+            break;
+        }
+
+    if (notesInMargin) {
+        // The proof Export Annotations makes, of the chosen pages, printed whole.
+        const QByteArray data = AnnotationExport::marginPdf(*doc, &error, allPages ? QList<int>() : pages);
+        const auto proof = data.isEmpty() ? nullptr : MuDocument::openData(data, &error);
+        if (!proof)
+            return failed();
+        QList<int> all;
+        for (int i = 0; i < proof->pageCount(); ++i)
+            all << i;
+        return Printing::printPages(*proof, printer, all, &error) || failed();
+    }
+    return Printing::printPages(*doc, printer, pages, &error, annotations) || failed();
 }
 
 // ---- The file ----

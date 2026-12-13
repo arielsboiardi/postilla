@@ -3,7 +3,7 @@ import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Dialogs
 import QtCore
-import NoteIt
+import Postilla
 
 ApplicationWindow {
     id: window
@@ -16,11 +16,13 @@ ApplicationWindow {
 
     width: 1200
     height: 800
-    minimumWidth: 860
+    // As narrow as a document allows (the sidebar steps aside to get there): two windows
+    // fit side by side.
+    minimumWidth: 600
     minimumHeight: 520
     visible: true
     color: Theme.canvas
-    title: workspace.currentDocument ? workspace.currentDocument.fileName : "NoteIt"
+    title: workspace.currentDocument ? workspace.currentDocument.fileName : "Postilla"
     // On macOS the tabs share the title bar, beside the window buttons.
     // Elsewhere WindowFrame takes over the title bar, or, trying that on a Mac, the window
     // is frameless.
@@ -301,6 +303,44 @@ ApplicationWindow {
             AppSettings.exportFormat = markdown ? "markdown" : "pdf"
             document.exportAnnotations(selectedFile, markdown ? "markdown" : "pdf")
         }
+    }
+
+    // File ▸ Print: the app's print dialog; Save as PDF there then asks where.
+    function printDocument(doc) {
+        if (doc)
+            printDialog.show(doc)
+    }
+
+    PrintDialog {
+        id: printDialog
+        objectName: "printDialog"
+        onAccepted: (options, toPdf) => {
+            if (!toPdf) {
+                document.print(options)
+                return
+            }
+            const path = document.filePath
+            const folder = document.untitled ? StandardPaths.writableLocation(StandardPaths.DocumentsLocation).toString()
+                                               .replace(/^file:\/\//, "")
+                                             : path.substring(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")))
+            printPdfDialog.document = document
+            printPdfDialog.printOptions = options
+            printPdfDialog.currentFolder = Platform.fileUrl(folder)
+            printPdfDialog.selectedFile = Platform.fileUrl(folder + "/" + document.fileName
+                + (options.notesInMargin ? qsTr(" annotations") : "") + ".pdf")
+            printPdfDialog.open()
+        }
+    }
+
+    FileDialog {
+        id: printPdfDialog
+        property PdfDocument document
+        property var printOptions: ({})
+        title: qsTr("Save as PDF")
+        fileMode: FileDialog.SaveFile
+        defaultSuffix: "pdf"
+        nameFilters: [qsTr("PDF documents (*.pdf)")]
+        onAccepted: document.print(Object.assign({ file: selectedFile }, printOptions))
     }
 
     PreferencesWindow {

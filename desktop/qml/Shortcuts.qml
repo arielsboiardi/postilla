@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 pragma Singleton
 import QtQuick
-import NoteIt
+import Postilla
 
 // Keyboard shortcuts. On macOS they match the Apple app; elsewhere ⌘ becomes Ctrl,
 // ⌃⌘ becomes Ctrl+Shift and ⌥⌘ becomes Ctrl+Alt. (Qt calls ⌘ "Ctrl" and ⌃ "Meta" on macOS.)

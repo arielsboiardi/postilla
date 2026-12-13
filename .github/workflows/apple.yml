@@ -1,4 +1,4 @@
-# The Mac app (apple/): build, test, and upload an unsigned NoteIt.app.
+# The Mac app (apple/): build, test, and upload an unsigned Postilla.app.
 name: Mac
 
 # Runs on pull requests that change the Mac app: the owner's own once they're ready for
@@ -7,7 +7,7 @@ name: Mac
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
-    paths: ['apple/**', '.github/workflows/apple.yml']
+    paths: ['apple/**', '.github/workflows/apple.yml', '.github/scripts/**']
   workflow_dispatch:
   # Run by release.yml for a version tag.
   workflow_call:
@@ -57,7 +57,7 @@ jobs:
             build_number=(CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER")
           fi
           xcodebuild build \
-            -project apple/NoteIt.xcodeproj -scheme NoteIt -configuration Release \
+            -project apple/Postilla.xcodeproj -scheme Postilla -configuration Release \
             -destination 'generic/platform=macOS' \
             -derivedDataPath build/DerivedData \
             "${build_number[@]}"
@@ -66,20 +66,35 @@ jobs:
         if: matrix.runner == 'xcode-27'
         run: |
           mkdir -p dist
-          ditto -c -k --keepParent build/DerivedData/Build/Products/Release/NoteIt.app dist/NoteIt-macOS.zip
+          ditto -c -k --keepParent build/DerivedData/Build/Products/Release/Postilla.app dist/Postilla-macOS.zip
 
       - uses: actions/upload-artifact@v4
         if: matrix.runner == 'xcode-27'
         with:
-          name: NoteIt-macOS
-          path: dist/NoteIt-macOS.zip
+          name: Postilla-macOS
+          path: dist/Postilla-macOS.zip
 
       - name: Test
         run: |
           xcodebuild test \
-            -project apple/NoteIt.xcodeproj -scheme NoteIt \
+            -project apple/Postilla.xcodeproj -scheme Postilla \
             -destination 'platform=macOS' \
             -derivedDataPath build/DerivedData
+
+      # The window in a few states (reading, Annotate, Fill & Sign, narrower windows), as
+      # this version of macOS draws it: an artifact per runner, to compare them.
+      - name: Screenshots
+        if: ${{ !cancelled() && hashFiles('build/DerivedData/Build/Products/Debug/Postilla.app/Contents/Info.plist') != '' }}
+        run: |
+          .github/scripts/screenshots.sh build/DerivedData/Build/Products/Debug/Postilla.app \
+            screenshots apple/TestData/readme-example.pdf
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: Screenshots-${{ matrix.runner }}
+          path: screenshots
+          if-no-files-found: ignore
 
       # What the tests saved and exported (apple/TestData/Output), to inspect a failure.
       - uses: actions/upload-artifact@v4

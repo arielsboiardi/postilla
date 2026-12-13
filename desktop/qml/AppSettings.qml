@@ -24,6 +24,10 @@ QtObject {
     property string lastPageAppearance: "dark"
     /// "single", "twoUp" or "twoUpCover".
     property string pageLayout: "single"
+    /// The two-page layout the page layout button turns on.
+    property string lastTwoPageLayout: "twoUp"
+    onPageLayoutChanged: if (pageLayout !== "single") lastTwoPageLayout = pageLayout
+    function toggleTwoPages() { pageLayout = pageLayout === "single" ? lastTwoPageLayout : "single" }
     /// Save changes shortly after they're made. Off: changes wait for Save, and closing
     /// asks about them. Signed PDFs are never saved automatically.
     property bool autosave: false
@@ -119,6 +123,11 @@ QtObject {
 
     /// File ▸ Export Annotations' last format: "pdf" (notes in the margin) or "markdown".
     property string exportFormat: "pdf"
+    /// File ▸ Print's choices, kept for next time: its "Print annotations" and "Notes in
+    /// margin", and the printer last printed to ("pdf" for Save as PDF).
+    property bool printAnnotations: true
+    property bool printNotesInMargin: false
+    property string printer: ""
 
     readonly property var defaultStyles: ({
         highlight: { color: "#ffd11a", width: 1, opacity: 1 },
@@ -157,6 +166,7 @@ QtObject {
         property alias pageAppearance: settings.pageAppearance
         property alias lastPageAppearance: settings.lastPageAppearance
         property alias pageLayout: settings.pageLayout
+        property alias lastTwoPageLayout: settings.lastTwoPageLayout
         property alias showsMenuBar: settings.showsMenuBar
         property alias penStroke: settings.penStroke
         property alias activeSignature: settings.activeSignature
@@ -170,5 +180,8 @@ QtObject {
         property alias loupeShape: settings.loupeShape
         property alias loupeMagnification: settings.loupeMagnification
         property alias exportFormat: settings.exportFormat
+        property alias printAnnotations: settings.printAnnotations
+        property alias printNotesInMargin: settings.printNotesInMargin
+        property alias printer: settings.printer
     }
 }

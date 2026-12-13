@@ -52,6 +52,9 @@ mutool create -o columns.pdf "$work/columns.txt"
 # outline.pdf  3 blank pages with a table of contents: "Chapter 1" (page 1) containing
 #              "Section 1.1" (page 2, 292 pt from the top), then "Chapter 2" (page 3).
 #
+# The four apple-*.pdf files were saved before the app was renamed, so they have NoteIt's
+# keys (/NoteItSpline, /NoteItOpacity and so on) where it now writes Postilla's: they also
+# check that files saved then still read. Keep them as they are.
 # apple-lines.pdf is not made here: the Apple app (PDFKit) saved it, to check that its
 #              Lines read here. An open Line through (100,192), (200,92), (300,172) and a
 #              closed one through (100,492), (250,472), (220,342), (120,372), in points

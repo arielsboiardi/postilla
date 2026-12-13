@@ -4,7 +4,7 @@ import QtQuick.Controls.Basic
 import QtQuick.Effects
 import QtQuick.Layouts
 import QtQuick.Window
-import NoteIt
+import Postilla
 
 // The floating sidebar: page thumbnails, the outline, annotations and search.
 Item {

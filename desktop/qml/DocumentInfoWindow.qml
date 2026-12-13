@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 import QtQuick.Controls.Basic
-import NoteIt
+import Postilla
 
 // File and PDF properties of the selected tab's document, in a window of its own
 // (File → Document Info, Ctrl+I / ⌘I).

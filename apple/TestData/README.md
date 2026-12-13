@@ -1,9 +1,9 @@
 # Test documents
 
-Documents the Apple app's tests read (`apple/NoteItTests`), and for Export Annotations the
+Documents the Apple app's tests read (`apple/PostillaTests`), and for Export Annotations the
 Windows and Linux app's too (`desktop/tests/tst_export.cpp`): both apps are checked
 against the same files and the same expected Markdown. The tests made them, not taken
-from anyone's files, and saved them as NoteIt saves (standard annotations; a Replace is a
+from anyone's files, and saved them as Postilla saves (standard annotations; a Replace is a
 StrikeOut linked to its Caret by /IRT), so any reader can open them: Preview, Acrobat,
 `mutool show`, the Windows and Linux app.
 
@@ -63,16 +63,16 @@ cmp <(perl -0pe 's{/ID\s*\[[^\]]*\]}{/ID []}g' "links copy 1.pdf") \
 Other saves hold the same and are laid out differently: a save of a save (PDFKit numbers
 a file's objects anew when it writes it), or one after links were used (PDFKit writes
 their keys in another order). The tests compare those object by object
-(`NoteItTests/PDFComparison.swift`: every value from the catalog down, and the document
+(`PostillaTests/PDFComparison.swift`: every value from the catalog down, and the document
 info).
 
 ## Making them again
 
 ```bash
 cd apple
-TEST_RUNNER_NOTEIT_MAKE_FIXTURES=1 xcodebuild test -project NoteIt.xcodeproj -scheme NoteIt \
-    -destination 'platform=macOS' -only-testing:NoteItTests/AnnotationExportTests/testMakeFixtures \
-    -only-testing:NoteItTests/LinkTargetsTests/testMakeFixtures
+TEST_RUNNER_POSTILLA_MAKE_FIXTURES=1 xcodebuild test -project Postilla.xcodeproj -scheme Postilla \
+    -destination 'platform=macOS' -only-testing:PostillaTests/AnnotationExportTests/testMakeFixtures \
+    -only-testing:PostillaTests/LinkTargetsTests/testMakeFixtures
 ```
 
 `beamer.pdf` and `article.pdf` are made by LaTeX (TeX Live), with fixed dates so that

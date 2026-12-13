@@ -3,7 +3,7 @@ import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Dialogs
 import QtQuick.Shapes
-import NoteIt
+import Postilla
 
 // A dot-sized button for colours outside the presets: it opens the system colour dialog.
 // With `allowsOpacity`, the colour can be see-through (marks and notes have no other

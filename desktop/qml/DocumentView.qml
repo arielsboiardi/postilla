@@ -4,7 +4,7 @@ import QtQuick.Controls.Basic
 import QtQuick.Dialogs
 import QtQuick.Effects
 import QtQuick.Shapes
-import NoteIt
+import Postilla
 
 // Continuous vertical scrolling through the pages, with zoom.
 //
@@ -2787,6 +2787,27 @@ ListView {
         lastClickTime = now
         lastClickPoint = point
         return clickCount
+    }
+
+    /// Whether any page shows in a rectangle of the view (sampled on a grid: enough for
+    /// the page island to know whether a page runs under it).
+    function pageCovers(rect) {
+        for (let i = 0; i <= 4; i++) {
+            for (let j = 0; j <= 2; j++) {
+                const cx = contentX + rect.x + rect.width * j / 2
+                const cy = contentY + rect.y + rect.height * i / 4
+                const row = itemAt(cx, cy)
+                if (!row || !row.pages)
+                    continue
+                for (const entry of row.pages) {
+                    const item = row.pageItem(entry.page)
+                    if (item && cx >= row.x + item.x && cx <= row.x + item.x + item.width
+                            && cy >= row.y + item.y && cy <= row.y + item.y + item.height)
+                        return true
+                }
+            }
+        }
+        return false
     }
 
     /// The page under a view point, and the point in that page's coordinates. Between

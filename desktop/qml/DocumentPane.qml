@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
-import NoteIt
+import Postilla
 
 // One open document: the pages fill the pane and run up under the tab bar; the toolbar
 // and the sidebar float over them. Holds the document's editing state (mode, tool,
@@ -27,7 +27,8 @@ Item {
     }
 
     // ---- Editing state --------------------------------------------------------
-    /// "view", "annotate" or "sign" (Fill & Sign).
+    /// Which mode's tools are open: "view" (none: reading), "annotate" or "sign" (Fill &
+    /// Sign). Select and Hand work in all three.
     property string mode: "view"
     property string tool: "select"
     property string lastViewTool: "select"
@@ -69,14 +70,13 @@ Item {
         return found ? found.title : ""
     }
 
-    /// Tools switch to their mode; picking the active annotation or signing tool again
-    /// puts it down (Select, in the same mode).
+    /// Tools open their mode; picking the active annotation or signing tool again puts it
+    /// down (Select, in the same mode). Select and Hand keep the mode open.
     function selectTool(id) {
         const toolMode = modeOf(id)
         if (toolMode === "view") {
             tool = id
             lastViewTool = id
-            mode = "view"
         } else if (tool === id) {
             tool = "select"
         } else {
@@ -95,20 +95,52 @@ Item {
             tool = "select"
     }
 
+    /// The sidebar button and its command: hides the sidebar, or shows it, widening the
+    /// window when it's too narrow to hold it.
+    function toggleSidebar() {
+        if (sidebarVisible && sidebarFits)
+            sidebarVisible = false
+        else
+            showSidebar()
+    }
+
+    function showSidebar() {
+        sidebarVisible = true
+        const window = pane.Window.window
+        if (sidebarFits || !window || window.visibility === Window.Maximized
+                || window.visibility === Window.FullScreen)
+            return
+        // Wider by what's missing, kept on the screen: moved left if it would run off the
+        // right edge, as wide as the screen at most.
+        const left = window.screen ? window.screen.virtualX : 0
+        const right = left + (window.screen ? window.screen.desktopAvailableWidth : window.width)
+        window.width = Math.min(window.width + Math.ceil(widthForSidebar - width), right - left)
+        if (window.x + window.width > right)
+            window.x = Math.max(left, right - window.width)
+    }
+
     function showSearch() {
         overviewVisible = false
-        sidebarVisible = true
+        showSidebar()
         sidebarTab = "search"
         Qt.callLater(sidebar.focusSearch)
     }
 
     // ---- Layout ---------------------------------------------------------------
     readonly property bool ready: document.status === PdfDocument.Ready
+    /// The narrowest page column, and so the narrowest window: room for the tightest
+    /// toolbar with a mode's tools open.
+    readonly property real minimumPageColumn: 600
+    /// The width the sidebar needs: its narrowest beside the narrowest page column.
+    readonly property real widthForSidebar: 2 * Theme.islandMargin + AppSettings.sidebarMinWidth + minimumPageColumn
+    /// Narrower, the sidebar steps aside without `sidebarVisible` changing, and comes back
+    /// as the window widens.
+    readonly property bool sidebarFits: width === 0 || width >= widthForSidebar
     readonly property real sidebarMaxWidth: Math.max(AppSettings.sidebarMinWidth,
-        Math.min(AppSettings.sidebarMaxWidth, width - 600 - 28))
+        Math.min(AppSettings.sidebarMaxWidth, width - minimumPageColumn - 2 * Theme.islandMargin))
     readonly property real sidebarWidth: Math.max(AppSettings.sidebarMinWidth,
         Math.min(sidebarMaxWidth, resizer.dragging ? resizer.liveWidth : AppSettings.sidebarWidth))
-    readonly property bool sidebarShown: sidebarVisible && !overviewVisible && ready
+    readonly property bool sidebarShown: sidebarVisible && sidebarFits && !overviewVisible && ready
     /// What the sidebar and its gap take from the left of the pane.
     readonly property real sidebarSpace: sidebarShown ? Theme.islandMargin + sidebarWidth + Theme.islandMargin : 0
 
@@ -146,7 +178,7 @@ Item {
             target: null
             onWheel: event => pages.wheelZoom(event, point.position)
         }
-        // Trying the Windows/Linux behaviour on a Mac (NOTEIT_PLATFORM=other): the Ctrl
+        // Trying the Windows/Linux behaviour on a Mac (POSTILLA_PLATFORM=other): the Ctrl
         // key zooms too, as it would there. (Qt calls the Mac's Ctrl key "Meta".)
         WheelHandler {
             enabled: !Platform.isMac && Qt.platform.os === "osx"
@@ -196,9 +228,54 @@ Item {
         id: formatBar
         objectName: "formatBar"
         pane: pane
-        y: pane.topInset + 12 + topBar.islandHeight + 6
+        y: pane.topInset + topBar.middleBottom + 6
         x: topBar.x + Math.max(0, (topBar.width - width) / 2)
         visible: pane.ready && !pane.overviewVisible && shown
+    }
+
+    // The page number, in the bottom-right corner.
+    PageIsland {
+        id: pageIsland
+        objectName: "pageIsland"
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.margins: Theme.islandMargin
+        view: pages
+        document: pane.document
+        visible: pane.ready && !pane.overviewVisible
+        overPage: {
+            pages.contentX; pages.contentY; pages.zoom; pages.width; pages.height; pages.leftInset
+            return pages.pageCovers(Qt.rect(x - 10, y - 10, width + 20, height + 20))
+        }
+    }
+
+    // Back and Forward, in the bottom-left corner beside the sidebar: after a jump, until
+    // reading goes on (the shortcuts work all the time). They fade in and out rather than pop.
+    Island {
+        id: historyIsland
+        objectName: "historyIsland"
+        x: pane.sidebarShown ? pane.sidebarSpace : Theme.islandMargin
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: Theme.islandMargin
+        height: 44
+        padding: 6
+        visible: pane.ready && !pane.overviewVisible && opacity > 0
+        opacity: pages.showsHistoryButtons ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: pages.showsHistoryButtons ? 250 : 800; easing.type: Easing.InOutQuad } }
+
+        ChromeButton {
+            objectName: "backButton"
+            iconName: "chevron-left"
+            enabled: pages.canGoBack
+            tip: Shortcuts.tip(qsTr("Back"), Shortcuts.back)
+            onClicked: pages.goBack()
+        }
+        ChromeButton {
+            iconName: "chevron-right"
+            enabled: pages.canGoForward
+            tip: Shortcuts.tip(qsTr("Forward"), Shortcuts.forward)
+            onClicked: pages.goForward()
+        }
     }
 
     Sidebar {

@@ -2,7 +2,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Dialogs
-import NoteIt
+import Postilla
 
 // Makes a signature to keep: drawn on a pad, a name typed in a handwriting font, or made
 // from a file (a picture becomes ink in the chosen colour; PDF and SVG stay vectors, in
@@ -292,7 +292,7 @@ Popup {
                 width: parent.width - 40
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.WordWrap
-                text: dialog.unreadable ? qsTr("That file has no signature NoteIt can read.")
+                text: dialog.unreadable ? qsTr("That file has no signature Postilla can read.")
                                         : qsTr("A picture of your signature on paper, or a PDF or SVG of it. Drop it here.")
                 font.pixelSize: Theme.smallFontSize
                 color: "#808080"
