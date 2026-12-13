@@ -71,6 +71,7 @@ void PdfDocument::setSource(const QUrl &source)
     close();
     m_source = source;
     m_untitled = false;
+    setFormFieldsEnabled(false);
     emit sourceChanged();
 
     if (source.isEmpty()) {
@@ -100,6 +101,7 @@ bool PdfDocument::openUntitled(const QByteArray &pdf, const QString &name)
     close();
     m_source.clear();
     m_untitled = true;
+    setFormFieldsEnabled(false);
     m_untitledName = name;
     emit sourceChanged();
     QString error;
@@ -245,6 +247,23 @@ void PdfDocument::close()
     m_doc.reset();
 }
 
+void PdfDocument::setFormFieldsEnabled(bool enabled)
+{
+    if (enabled == m_formFieldsEnabled)
+        return;
+    m_formFieldsEnabled = enabled;
+    emit formFieldsChanged();
+}
+
+void PdfDocument::findFormFields()
+{
+    const bool has = m_status == Ready && m_doc && m_doc->hasFormFields();
+    if (has == m_hasFormFields)
+        return;
+    m_hasFormFields = has;
+    emit formFieldsChanged();
+}
+
 void PdfDocument::setStatus(Status status, const QString &error)
 {
     m_status = status;
@@ -264,6 +283,7 @@ void PdfDocument::engineReplaced()
     m_annotationLists.clear();
     m_engineLayout = ready ? m_doc->layoutRevision() : 0;
     ++m_layoutRevision;
+    findFormFields();
 }
 
 void PdfDocument::pagesRearranged(bool force)
@@ -280,6 +300,9 @@ void PdfDocument::pagesRearranged(bool force)
     // Outline targets and search results are by page number.
     m_outline.setItems(m_doc->outline());
     m_search.setEngine(m_doc);
+    // Deleting pages can take the last fields away, and undoing it bring them back.
+    // (Pages of another document come without their fields: see graftAnnotations.)
+    findFormFields();
     emit layoutChanged();
 }
 

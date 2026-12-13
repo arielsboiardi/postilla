@@ -255,6 +255,10 @@ public:
     };
     /// The page's form field widgets, hidden ones left out.
     QList<Field> fields(int index) const;
+    /// Whether a page has a form field to fill in: a field that isn't read-only or a push
+    /// button (a text field, checkbox, radio button or choice), or a signature field not
+    /// yet signed, shown on the page. Reads the pages' /Annots without loading the pages.
+    bool hasFormFields() const;
     /// Sets a text or choice field's value (every widget of the field shows it).
     bool setFieldValue(int index, int id, const QString &value);
     /// Ticks or unticks a checkbox, or turns a radio button on (the others of its group off).

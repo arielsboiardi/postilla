@@ -110,6 +110,7 @@ QtObject {
             MenuItem { action: appMenus.actions.tools[5] }
             MenuItem { action: appMenus.actions.tools[6] }
             MenuSeparator {}
+            MenuItem { action: appMenus.actions.fillInFormFields }
             // Fill & Sign, in the toolbar's order.
             MenuItem { action: appMenus.actions.tools[9] }
             MenuItem { action: appMenus.actions.tools[7] }

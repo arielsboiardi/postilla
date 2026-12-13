@@ -80,9 +80,9 @@
   as in a print dialog, "1–3, 7"), or drop PDFs between pages to merge them; a new
   document from the selected pages
 - **Fill in forms:** a form opens as a static page, with a bar offering to turn its fields
-  on (or Annotate ▸ Fill In Form Fields on the Mac). Then click a text field to type (Tab and
-  ⇧Tab move between fields), tick checkboxes and radio buttons, pick from combo boxes and
-  lists; each change is one undo step
+  on (or Annotate ▸ Fill In Form Fields, in both apps). Then click a text field to type (Tab
+  and ⇧Tab move between fields), tick checkboxes and radio buttons, pick from combo boxes
+  and lists; each change is one undo step
 - **Fill & Sign:** Text, Signature, Date, Checkmark, Cross, Stamp and Image tools. Draw a
   signature, type your name in a handwriting font, or make one from a picture of it on paper
   (it becomes ink) or a PDF or SVG (kept as vectors); place it with the Signature tool (click,

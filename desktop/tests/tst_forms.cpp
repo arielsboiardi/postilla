@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Filling in forms, signing and stamping in the real interface (offscreen): typing in
+// Filling in forms, signing and stamping in the real interface (offscreen): a form
+// opening as a static page, its fields turned on from the bar or the menu; typing in
 // text fields and Tab between them, checkboxes, radio buttons and choices, signing a
 // signature field, and the Signature and Stamp tools. Works on a copy of form.pdf, with
 // the stamp library in Qt's test folder.
@@ -33,6 +34,7 @@ namespace {
 
 // See make-fixtures.sh.
 const QString kForm = QStringLiteral(POSTILLA_TEST_DATA "/form.pdf");
+const QString kText = QStringLiteral(POSTILLA_TEST_DATA "/text.pdf");
 
 QQuickItem *findItem(QQuickItem *root, const QString &name)
 {
@@ -57,6 +59,8 @@ private slots:
     void initTestCase();
     void cleanupTestCase();
 
+    void opensWithFieldsOff();
+    void fieldsTakeInputOnceOn();
     void typesInTextFields();
     void tabMovesBetweenFields();
     void escapeDropsTyping();
@@ -228,6 +232,92 @@ int FormsTest::selectedId()
 {
     const QJSValue selected = m_pages->property("selectedAnnotation").value<QJSValue>();
     return selected.isObject() ? selected.property("id").toInt() : 0;
+}
+
+void FormsTest::opensWithFieldsOff()
+{
+    // A form opens as a static page, with a bar offering to turn its fields on.
+    QVERIFY(m_document->hasFormFields());
+    QVERIFY(!m_document->formFieldsEnabled());
+    QQuickItem *bar = findItem(m_pane, QStringLiteral("formFieldsBar"));
+    QVERIFY(bar);
+    QTRY_VERIFY(bar->isVisible());
+    QObject *actions = m_window->findChild<QObject *>(QStringLiteral("actions"));
+    QVERIFY(actions);
+    QObject *fillIn = actions->property("fillInFormFields").value<QObject *>();
+    QVERIFY(fillIn);
+    QVERIFY(fillIn->property("enabled").toBool());
+    QVERIFY(!fillIn->property("checked").toBool());
+
+    // Not tinted, and no "Sign here", even in Fill & Sign.
+    QVERIFY(!findItem(m_pages, QStringLiteral("field-name")));
+    QMetaObject::invokeMethod(m_pane, "setMode", Q_ARG(QVariant, QStringLiteral("sign")));
+    QTest::qWait(50);
+    QVERIFY(!findItem(m_pages, QStringLiteral("signHere-signature")));
+
+    // A click on a field is a click on the page: the Text tool starts a text box there,
+    // and the field isn't typed in.
+    auto *editor = m_pages->findChild<QQuickItem *>(QStringLiteral("fieldEditor"));
+    QVERIFY(editor);
+    selectTool(QStringLiteral("formText"));
+    clickField(QStringLiteral("name"));
+    QTRY_VERIFY(m_pages->property("textEdit").value<QJSValue>().isObject());
+    QVERIFY(!editor->isVisible());
+    QMetaObject::invokeMethod(m_pages, "endTextEdit", Q_ARG(QVariant, false));
+    QCOMPARE(m_document->annotationList().size(), 0);
+    selectTool(QStringLiteral("select"));
+    clickField(QStringLiteral("subscribe"));
+    QTest::qWait(50);
+    QVERIFY(!field(QStringLiteral("subscribe"))["on"].toBool());
+    QVERIFY(!m_document->canUndo());
+    QMetaObject::invokeMethod(m_pane, "setMode", Q_ARG(QVariant, QStringLiteral("view")));
+
+    // A document without fields has nothing to offer.
+    PdfDocument page;
+    page.setSource(QUrl::fromLocalFile(kText));
+    QCOMPARE(page.status(), PdfDocument::Ready);
+    QVERIFY(!page.hasFormFields());
+}
+
+void FormsTest::fieldsTakeInputOnceOn()
+{
+    // Fill In turns them on; the bar goes.
+    QQuickItem *bar = findItem(m_pane, QStringLiteral("formFieldsBar"));
+    QQuickItem *fillIn = findItem(bar, QStringLiteral("fillInFormFields"));
+    QVERIFY(fillIn);
+    waitBetweenClicks();
+    QTest::mouseClick(m_window, Qt::LeftButton, {},
+                      fillIn->mapToScene(QPointF(fillIn->width() / 2, fillIn->height() / 2)).toPoint());
+    QTRY_VERIFY(m_document->formFieldsEnabled());
+    QTRY_VERIFY(!bar->isVisible());
+    QTRY_VERIFY(findItem(m_pages, QStringLiteral("field-name")));
+    auto *editor = m_pages->findChild<QQuickItem *>(QStringLiteral("fieldEditor"));
+    clickField(QStringLiteral("name"));
+    QTRY_VERIFY(editor->isVisible());
+    QTest::keyClick(m_window, Qt::Key_Escape);
+    QTRY_VERIFY(!editor->isVisible());
+
+    // Off again (Annotate ▸ Fill In Form Fields): the bar is back, and Not Now closes it.
+    QObject *actions = m_window->findChild<QObject *>(QStringLiteral("actions"));
+    QObject *action = actions->property("fillInFormFields").value<QObject *>();
+    QVERIFY(action->property("checked").toBool());
+    QMetaObject::invokeMethod(action, "trigger");
+    QTRY_VERIFY(!m_document->formFieldsEnabled());
+    QTRY_VERIFY(bar->isVisible());
+    QVERIFY(!findItem(m_pages, QStringLiteral("field-name")));
+    QQuickItem *notNow = findItem(bar, QStringLiteral("notNowFormFields"));
+    QVERIFY(notNow);
+    waitBetweenClicks();
+    QTest::mouseClick(m_window, Qt::LeftButton, {},
+                      notNow->mapToScene(QPointF(notNow->width() / 2, notNow->height() / 2)).toPoint());
+    QTRY_VERIFY(!bar->isVisible());
+    QVERIFY(!m_document->formFieldsEnabled());
+
+    // And on from the menu, for the tests that follow.
+    QMetaObject::invokeMethod(action, "trigger");
+    QTRY_VERIFY(m_document->formFieldsEnabled());
+    QTRY_VERIFY(action->property("checked").toBool());
+    QTRY_VERIFY(findItem(m_pages, QStringLiteral("field-name")));
 }
 
 void FormsTest::typesInTextFields()
