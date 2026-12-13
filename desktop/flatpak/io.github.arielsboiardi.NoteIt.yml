@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# NoteIt for Linux as a Flatpak. Build it from the repository root with
+# Postilla for Linux as a Flatpak. Build it from the repository root with
 #   flatpak-builder --user --install --force-clean build-flatpak desktop/flatpak/io.github.arielsboiardi.NoteIt.yml
 # (needs org.kde.Sdk//6.10 and org.kde.Platform//6.10 from Flathub). CI builds it in
 # .github/workflows/desktop.yml.
@@ -7,7 +7,7 @@ id: io.github.arielsboiardi.NoteIt
 runtime: org.kde.Platform
 runtime-version: '6.10'
 sdk: org.kde.Sdk
-command: NoteIt
+command: Postilla
 finish-args:
   - --share=ipc
   - --socket=wayland
@@ -51,7 +51,7 @@ modules:
         url: https://github.com/stdware/qmsetup.git
         commit: 85c6c3c783be8af8d3f2fa492748a82da8ec9bad
 
-  - name: noteit
+  - name: postilla
     buildsystem: cmake-ninja
     subdir: desktop
     builddir: true
@@ -59,16 +59,16 @@ modules:
       - -DCMAKE_BUILD_TYPE=Release
       - -DMUPDF_ROOT=/app
       # QWindowKit from the source below: the build has no network.
-      - -DFETCHCONTENT_SOURCE_DIR_QWINDOWKIT=/run/build/noteit/qwindowkit-src
+      - -DFETCHCONTENT_SOURCE_DIR_QWINDOWKIT=/run/build/postilla/qwindowkit-src
     run-tests: true
     build-options:
       env:
         CTEST_OUTPUT_ON_FAILURE: '1'
     post-install:
-      - install -Dm644 /run/build/noteit/desktop/flatpak/io.github.arielsboiardi.NoteIt.desktop /app/share/applications/io.github.arielsboiardi.NoteIt.desktop
-      - install -Dm644 /run/build/noteit/apple/Postilla/Workspace/Assets.xcassets/AppIcon.appiconset/mac-256.png /app/share/icons/hicolor/256x256/apps/io.github.arielsboiardi.NoteIt.png
-      - install -Dm644 /run/build/noteit/LICENSE /app/share/licenses/io.github.arielsboiardi.NoteIt/LICENSE
-      - install -Dm644 /run/build/noteit/qwindowkit-src/LICENSE /app/share/licenses/io.github.arielsboiardi.NoteIt/QWindowKit-LICENSE
+      - install -Dm644 /run/build/postilla/desktop/flatpak/io.github.arielsboiardi.NoteIt.desktop /app/share/applications/io.github.arielsboiardi.NoteIt.desktop
+      - install -Dm644 /run/build/postilla/apple/Postilla/Workspace/Assets.xcassets/AppIcon.appiconset/mac-256.png /app/share/icons/hicolor/256x256/apps/io.github.arielsboiardi.NoteIt.png
+      - install -Dm644 /run/build/postilla/LICENSE /app/share/licenses/io.github.arielsboiardi.NoteIt/LICENSE
+      - install -Dm644 /run/build/postilla/qwindowkit-src/LICENSE /app/share/licenses/io.github.arielsboiardi.NoteIt/QWindowKit-LICENSE
     sources:
       - type: dir
         path: ../..

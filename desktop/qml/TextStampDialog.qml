@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 import QtQuick.Controls.Basic
-import NoteIt
+import Postilla
 
 // Makes a text stamp to keep: words in a frame, optionally with the date and time it is
 // placed. show() calls `done` with the new choice ("text:<id>").

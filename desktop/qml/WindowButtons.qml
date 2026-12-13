@@ -2,7 +2,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Shapes
-import NoteIt
+import Postilla
 
 // Minimise, maximise and close, drawn by the app at the end of the tab bar on Windows
 // and Linux, in the style of each: Windows 11's flat caption buttons, or GNOME's round

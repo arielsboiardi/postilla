@@ -2,7 +2,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Shapes
-import NoteIt
+import Postilla
 
 // Browser-style tabs: Home, one tab per document, then "+". The bar is the window's
 // title bar: dragging an empty part of it moves the window, double-clicking maximises.

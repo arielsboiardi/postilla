@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
-import NoteIt
+import Postilla
 
 // One open document: the pages fill the pane and run up under the tab bar; the toolbar
 // and the sidebar float over them. Holds the document's editing state (mode, tool,
@@ -178,7 +178,7 @@ Item {
             target: null
             onWheel: event => pages.wheelZoom(event, point.position)
         }
-        // Trying the Windows/Linux behaviour on a Mac (NOTEIT_PLATFORM=other): the Ctrl
+        // Trying the Windows/Linux behaviour on a Mac (POSTILLA_PLATFORM=other): the Ctrl
         // key zooms too, as it would there. (Qt calls the Mac's Ctrl key "Meta".)
         WheelHandler {
             enabled: !Platform.isMac && Qt.platform.os === "osx"

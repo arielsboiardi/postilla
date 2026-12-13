@@ -17,7 +17,7 @@
 #include <QtQml/qqmlextensionplugin.h>
 
 // The QML module is a static library; this links its types into the app.
-Q_IMPORT_QML_PLUGIN(NoteItPlugin)
+Q_IMPORT_QML_PLUGIN(PostillaPlugin)
 
 int main(int argc, char *argv[])
 {
@@ -41,7 +41,7 @@ int main(int argc, char *argv[])
     QGuiApplication::setDesktopFileName(QStringLiteral("io.github.arielsboiardi.NoteIt"));
 
     // For automated checks: keep settings (recents, open tabs) in a throwaway folder.
-    if (const QString dir = qEnvironmentVariable("NOTEIT_SETTINGS_DIR"); !dir.isEmpty()) {
+    if (const QString dir = qEnvironmentVariable("POSTILLA_SETTINGS_DIR"); !dir.isEmpty()) {
         QSettings::setDefaultFormat(QSettings::IniFormat);
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir);
     }
@@ -63,10 +63,10 @@ int main(int argc, char *argv[])
 
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app,
                      [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
-    engine.loadFromModule("NoteIt", "Main");
+    engine.loadFromModule("Postilla", "Main");
 
-    // For automated checks: NOTEIT_SNAPSHOT=out.png saves the window after a moment and quits.
-    const QString snapshot = qEnvironmentVariable("NOTEIT_SNAPSHOT");
+    // For automated checks: POSTILLA_SNAPSHOT=out.png saves the window after a moment and quits.
+    const QString snapshot = qEnvironmentVariable("POSTILLA_SNAPSHOT");
     if (!snapshot.isEmpty() && !engine.rootObjects().isEmpty()) {
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
         QTimer::singleShot(2500, &app, [window, snapshot] {

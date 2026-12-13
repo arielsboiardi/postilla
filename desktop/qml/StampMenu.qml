@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 import QtQuick.Controls.Basic
-import NoteIt
+import Postilla
 
 // The saved signatures (kind "signature"), the stamps (kind "stamp": the standard ones
 // and the user's text stamps) or the saved pictures (kind "image"), each shown as it

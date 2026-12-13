@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
-import NoteIt
+import Postilla
 
 // Shows a document one page at a time, filling the screen, for presenting it. As the
 // Apple app's Presentation: a window of its own over the whole screen, the page scaled to

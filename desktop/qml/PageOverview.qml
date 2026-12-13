@@ -2,7 +2,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Dialogs
-import NoteIt
+import Postilla
 
 // All pages in a grid: click to select (Ctrl/⌘-click adds, Shift-click extends),
 // double-click or Enter to open one; rotate or delete the selected pages from the header,

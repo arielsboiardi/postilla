@@ -2,7 +2,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Effects
-import NoteIt
+import Postilla
 
 // File ▸ Print: the app's own dialog, on every system, as the Apple app's print panel
 // has its Annotations options. A preview of the pages as they'll print beside the

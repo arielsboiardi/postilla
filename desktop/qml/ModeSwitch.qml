@@ -2,7 +2,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 // After Controls: the app's Menu, not the Basic style's.
-import NoteIt
+import Postilla
 
 // Annotate and Fill & Sign as tabs. Clicking one opens its tools in a row under the tabs;
 // clicking the open one closes it again, back to reading. A pill slides between the tabs.

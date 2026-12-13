@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 import QtQuick.Controls.Basic
-import NoteIt
+import Postilla
 
 // The app's commands, with their shortcuts: shown in the menus (the menu bar on macOS,
 // the ≡ menu elsewhere), and their shortcuts work whether or not a menu is open.

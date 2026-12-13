@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 import QtQuick.Controls.Basic
-import NoteIt
+import Postilla
 
 // A tool's colour: a preset dot or any other colour. Marks and notes have no line style,
 // so their opacity is part of the colour (the other tools set it with their line style).

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 import QtQuick.Controls.Basic
-import NoteIt
+import Postilla
 
 // Which pages of a chosen PDF to insert: all, or ranges typed as in a print dialog
 // ("1–3, 7"). show() takes the file's name and page count and calls `done` with the

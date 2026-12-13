@@ -66,13 +66,13 @@ jobs:
         if: matrix.runner == 'xcode-27'
         run: |
           mkdir -p dist
-          ditto -c -k --keepParent build/DerivedData/Build/Products/Release/Postilla.app dist/NoteIt-macOS.zip
+          ditto -c -k --keepParent build/DerivedData/Build/Products/Release/Postilla.app dist/Postilla-macOS.zip
 
       - uses: actions/upload-artifact@v4
         if: matrix.runner == 'xcode-27'
         with:
-          name: NoteIt-macOS
-          path: dist/NoteIt-macOS.zip
+          name: Postilla-macOS
+          path: dist/Postilla-macOS.zip
 
       - name: Test
         run: |

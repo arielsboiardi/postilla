@@ -5,7 +5,7 @@
 
 #include <QGuiApplication>
 #include <QQuickWindow>
-#ifdef NOTEIT_HAS_QWINDOWKIT
+#ifdef POSTILLA_HAS_QWINDOWKIT
 #include <QWKQuick/quickwindowagent.h>
 
 namespace {
@@ -27,7 +27,7 @@ WindowFrame::~WindowFrame() = default;
 
 void WindowFrame::setup(QQuickWindow *window, QQuickItem *titleBar)
 {
-#ifdef NOTEIT_HAS_QWINDOWKIT
+#ifdef POSTILLA_HAS_QWINDOWKIT
     if (m_agent || !window || !titleBar || Platform::isMac())
         return;
     const QString platform = QGuiApplication::platformName();
@@ -58,7 +58,7 @@ void WindowFrame::setButton(Button button, QQuickItem *item)
     if (button < Minimize || button > Close)
         return;
     m_buttons[button] = item;
-#ifdef NOTEIT_HAS_QWINDOWKIT
+#ifdef POSTILLA_HAS_QWINDOWKIT
     if (m_agent)
         m_agent->setSystemButton(systemButton(button), item);
 #endif
@@ -68,7 +68,7 @@ void WindowFrame::setInteractive(QQuickItem *item)
 {
     if (!item)
         return;
-#ifdef NOTEIT_HAS_QWINDOWKIT
+#ifdef POSTILLA_HAS_QWINDOWKIT
     if (m_agent) {
         m_agent->setHitTestVisible(item);
         return;

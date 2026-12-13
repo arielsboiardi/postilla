@@ -29,12 +29,12 @@
 #include <QtQml/qqmlextensionplugin.h>
 #include <QtTest>
 
-Q_IMPORT_QML_PLUGIN(NoteItPlugin)
+Q_IMPORT_QML_PLUGIN(PostillaPlugin)
 
 namespace {
 
 // See make-fixtures.sh.
-const QString kForm = QStringLiteral(NOTEIT_TEST_DATA "/form.pdf");
+const QString kForm = QStringLiteral(POSTILLA_TEST_DATA "/form.pdf");
 
 QQuickItem *findItem(QQuickItem *root, const QString &name)
 {
@@ -96,7 +96,7 @@ private:
     QVariantList annotations() { return m_document->annotations(0); }
     QVariantMap last() { return annotations().constLast().toMap(); }
     int selectedId();
-    QObject *settings() { return m_engine->singletonInstance<QObject *>("NoteIt", "AppSettings"); }
+    QObject *settings() { return m_engine->singletonInstance<QObject *>("Postilla", "AppSettings"); }
     /// The page as it is now, drawn at a point a pixel.
     QImage rendered();
     /// How many pixels in `rect` (page points) are near `color`.
@@ -121,9 +121,9 @@ void FillSignTest::initTestCase()
     // The stamp library in Qt's test folder, emptied, not the user's.
     QStandardPaths::setTestModeEnabled(true);
     QQuickStyle::setStyle(QStringLiteral("Basic"));
-    QCoreApplication::setOrganizationName(QStringLiteral("NoteIt"));
-    QCoreApplication::setOrganizationDomain(QStringLiteral("noteit.org"));
-    QCoreApplication::setApplicationName(QStringLiteral("NoteItFillSignTests"));
+    QCoreApplication::setOrganizationName(QStringLiteral("Postilla"));
+    QCoreApplication::setOrganizationDomain(QStringLiteral("postilla.org"));
+    QCoreApplication::setApplicationName(QStringLiteral("PostillaFillSignTests"));
     QDir(StampLibrary::folder()).removeRecursively();
     QVERIFY(m_dir.isValid());
     QSettings::setDefaultFormat(QSettings::IniFormat);
@@ -139,7 +139,7 @@ void FillSignTest::initTestCase()
     m_engine->addImageProvider(QStringLiteral("filethumb"), new FileThumbnailProvider);
     m_engine->addImageProvider(QStringLiteral("stamps"), new StampImageProvider);
     m_engine->setInitialProperties({{QStringLiteral("initialFile"), QUrl::fromLocalFile(m_path)}});
-    m_engine->loadFromModule("NoteIt", "Main");
+    m_engine->loadFromModule("Postilla", "Main");
     QVERIFY(!m_engine->rootObjects().isEmpty());
     m_window = qobject_cast<QQuickWindow *>(m_engine->rootObjects().constFirst());
     QVERIFY(m_window);

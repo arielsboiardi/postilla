@@ -2,7 +2,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 // After Controls: the app's Menu, not the Basic style's.
-import NoteIt
+import Postilla
 
 // A tool button with a small ▾ that opens its options.
 Row {

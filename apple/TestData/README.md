@@ -59,7 +59,7 @@ info).
 
 ```bash
 cd apple
-TEST_RUNNER_NOTEIT_MAKE_FIXTURES=1 xcodebuild test -project Postilla.xcodeproj -scheme Postilla \
+TEST_RUNNER_POSTILLA_MAKE_FIXTURES=1 xcodebuild test -project Postilla.xcodeproj -scheme Postilla \
     -destination 'platform=macOS' -only-testing:PostillaTests/AnnotationExportTests/testMakeFixtures \
     -only-testing:PostillaTests/LinkTargetsTests/testMakeFixtures
 ```

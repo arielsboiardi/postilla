@@ -2,7 +2,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Shapes
-import NoteIt
+import Postilla
 
 // The format bar: under the toolbar, the settings of a line, an area or a text box beyond
 // its colour (which is the toolbar's dot, or the colours in a selected annotation's bar),

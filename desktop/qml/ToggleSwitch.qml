@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 import QtQuick.Controls.Basic
-import NoteIt
+import Postilla
 
 // An on/off switch with its label, like a SwiftUI Toggle in the Apple app's Settings.
 Switch {

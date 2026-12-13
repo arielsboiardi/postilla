@@ -27,12 +27,12 @@
 #include <QtQml/qqmlextensionplugin.h>
 #include <QtTest>
 
-Q_IMPORT_QML_PLUGIN(NoteItPlugin)
+Q_IMPORT_QML_PLUGIN(PostillaPlugin)
 
 namespace {
 
 // See make-fixtures.sh.
-const QString kForm = QStringLiteral(NOTEIT_TEST_DATA "/form.pdf");
+const QString kForm = QStringLiteral(POSTILLA_TEST_DATA "/form.pdf");
 
 QQuickItem *findItem(QQuickItem *root, const QString &name)
 {
@@ -100,9 +100,9 @@ void FormsTest::initTestCase()
     // The stamp library in Qt's test folder, emptied, not the user's.
     QStandardPaths::setTestModeEnabled(true);
     QQuickStyle::setStyle(QStringLiteral("Basic"));
-    QCoreApplication::setOrganizationName(QStringLiteral("NoteIt"));
-    QCoreApplication::setOrganizationDomain(QStringLiteral("noteit.org"));
-    QCoreApplication::setApplicationName(QStringLiteral("NoteItFormsTests"));
+    QCoreApplication::setOrganizationName(QStringLiteral("Postilla"));
+    QCoreApplication::setOrganizationDomain(QStringLiteral("postilla.org"));
+    QCoreApplication::setApplicationName(QStringLiteral("PostillaFormsTests"));
     QDir(StampLibrary::folder()).removeRecursively();
     QVERIFY(m_dir.isValid());
     QSettings::setDefaultFormat(QSettings::IniFormat);
@@ -118,7 +118,7 @@ void FormsTest::initTestCase()
     m_engine->addImageProvider(QStringLiteral("filethumb"), new FileThumbnailProvider);
     m_engine->addImageProvider(QStringLiteral("stamps"), new StampImageProvider);
     m_engine->setInitialProperties({{QStringLiteral("initialFile"), QUrl::fromLocalFile(m_path)}});
-    m_engine->loadFromModule("NoteIt", "Main");
+    m_engine->loadFromModule("Postilla", "Main");
     QVERIFY(!m_engine->rootObjects().isEmpty());
     m_window = qobject_cast<QQuickWindow *>(m_engine->rootObjects().constFirst());
     QVERIFY(m_window);
@@ -444,7 +444,7 @@ void FormsTest::stampToolClickPlaces()
 void FormsTest::stampToolDragSizes()
 {
     // Draft, from the menu's choices.
-    QQmlProperty::write(m_engine->singletonInstance<QObject *>("NoteIt", "AppSettings"), QStringLiteral("activeStamp"),
+    QQmlProperty::write(m_engine->singletonInstance<QObject *>("Postilla", "AppSettings"), QStringLiteral("activeStamp"),
                         QStringLiteral("standard:Draft"));
     drag(QPointF(100, 500), QPointF(300, 520));
     QTRY_COMPARE(stamps().size(), 3);

@@ -20,31 +20,31 @@
 
 namespace {
 
-const QString kText = QStringLiteral(NOTEIT_TEST_DATA "/text.pdf");
+const QString kText = QStringLiteral(POSTILLA_TEST_DATA "/text.pdf");
 // Two Lines as the Apple app saves them (made with PDFKit): an open one through (100, 192),
 // (200, 92), (300, 172) and a closed one through (100, 492), (250, 472), (220, 342),
 // (120, 372), in points from the top-left of a 612 × 792 page.
-const QString kAppleLines = QStringLiteral(NOTEIT_TEST_DATA "/apple-lines.pdf");
+const QString kAppleLines = QStringLiteral(POSTILLA_TEST_DATA "/apple-lines.pdf");
 // Lines with arrows as the Apple app saves them: a straight one (a Line annotation) from
 // (100, 192) to (300, 152) with an arrow at its end, and a curve through (100, 392),
 // (200, 492), (300, 412) with arrows at both (an Ink annotation, the heads drawn in).
-const QString kAppleArrows = QStringLiteral(NOTEIT_TEST_DATA "/apple-arrows.pdf");
+const QString kAppleArrows = QStringLiteral(POSTILLA_TEST_DATA "/apple-arrows.pdf");
 // As the Apple app saves opacity (PDFKit keeps it only in the drawing, so NoteIt's keys
 // carry it): an area filled red from (100, 128) to (300, 168), at 60% with its fill at
 // 50% of that, a highlight at 40% from (100, 240) to (300, 260), and an area filled blue
 // at 50% with no outline from (100, 300) to (300, 340).
-const QString kAppleOpacity = QStringLiteral(NOTEIT_TEST_DATA "/apple-opacity.pdf");
+const QString kAppleOpacity = QStringLiteral(POSTILLA_TEST_DATA "/apple-opacity.pdf");
 // Six text boxes as the Apple app saves them (see make-fixtures.sh), their top-left
 // corners at x = 100 and y = 100, 160, 300, 380, 440 and 500.
-const QString kAppleTextBoxes = QStringLiteral(NOTEIT_TEST_DATA "/apple-textboxes.pdf");
+const QString kAppleTextBoxes = QStringLiteral(POSTILLA_TEST_DATA "/apple-textboxes.pdf");
 // A form (see make-fixtures.sh): text fields "name" (on both pages), "address"
 // (multiline), "zip" (at most 5 characters) and "id" (read-only), a checkbox "subscribe",
 // radio buttons "size" (S, M, L), a combo box "country", a list "colour" and an empty
 // signature field "signature".
-const QString kForm = QStringLiteral(NOTEIT_TEST_DATA "/form.pdf");
+const QString kForm = QStringLiteral(POSTILLA_TEST_DATA "/form.pdf");
 // Replace marks that are easy to read wrongly (see make-fixtures.sh), shared with the
 // Apple app's tests.
-const QString kReplaceEdgeCases = QStringLiteral(NOTEIT_TEST_DATA "/replace-edge-cases.pdf");
+const QString kReplaceEdgeCases = QStringLiteral(POSTILLA_TEST_DATA "/replace-edge-cases.pdf");
 const QColor kYellow = QColor::fromRgbF(1, 0.82f, 0.10f);
 const QColor kBlue = QColor::fromRgbF(0.20f, 0.52f, 0.98f);
 
@@ -457,8 +457,8 @@ void AnnotationsTest::createsEachKind()
     QString error;
     QVERIFY2(doc->save(m_path, &error), qPrintable(error));
     QCOMPARE(reopen()->annotations(0).size(), 6);
-    // To check the file in other readers: NOTEIT_KEEP_SAVED=<path> keeps a copy.
-    const QString keep = qEnvironmentVariable("NOTEIT_KEEP_SAVED");
+    // To check the file in other readers: POSTILLA_KEEP_SAVED=<path> keeps a copy.
+    const QString keep = qEnvironmentVariable("POSTILLA_KEEP_SAVED");
     if (!keep.isEmpty()) {
         QFile::remove(keep);
         QVERIFY(QFile::copy(m_path, keep));
@@ -868,7 +868,7 @@ void AnnotationsTest::savedFileHasNoAuthor()
     QFile file(m_path);
     QVERIFY(file.open(QIODevice::ReadOnly));
     const QByteArray bytes = file.readAll();
-    // Only what isn't compressed can be checked here; NOTEIT_KEEP_SAVED (above) gives a
+    // Only what isn't compressed can be checked here; POSTILLA_KEEP_SAVED (above) gives a
     // file to check in other readers.
     QVERIFY(!bytes.contains("/T ("));
     QVERIFY(bytes.startsWith("%PDF-"));
@@ -943,8 +943,8 @@ void AnnotationsTest::drawsLines()
     QVERIFY(!stored.absoluteLeft);
     QVERIFY(!stored.closed);
     QVERIFY(near(fromStored(stored, 792), open, 0.01));
-    // To check the file in the Apple app: NOTEIT_KEEP_SAVED_LINES=<path> keeps a copy.
-    const QString keep = qEnvironmentVariable("NOTEIT_KEEP_SAVED_LINES");
+    // To check the file in the Apple app: POSTILLA_KEEP_SAVED_LINES=<path> keeps a copy.
+    const QString keep = qEnvironmentVariable("POSTILLA_KEEP_SAVED_LINES");
     if (!keep.isEmpty()) {
         QFile::remove(keep);
         QVERIFY(QFile::copy(m_path, keep));
@@ -1607,7 +1607,7 @@ void AnnotationsTest::createsTextBoxes()
     auto again = reopen();
     check(again->annotations(0));
     QVERIFY(inked(*again, 0, QRectF(322, 726, 116, 48)) > 0.02);
-    const QString keep = qEnvironmentVariable("NOTEIT_KEEP_SAVED_TEXT");
+    const QString keep = qEnvironmentVariable("POSTILLA_KEEP_SAVED_TEXT");
     if (!keep.isEmpty()) {
         QFile::remove(keep);
         QVERIFY(QFile::copy(m_path, keep));
@@ -1690,7 +1690,7 @@ void AnnotationsTest::keepsOtherAppsDrawingOfTextBoxes()
     QVERIFY(inked(*doc, 0, doc->annotations(0)[5].rect) > 0.02);
     QString error;
     QVERIFY2(doc->save(m_path, &error), qPrintable(error));
-    const QString keep = qEnvironmentVariable("NOTEIT_KEEP_SAVED_TEXT");
+    const QString keep = qEnvironmentVariable("POSTILLA_KEEP_SAVED_TEXT");
     if (!keep.isEmpty()) {
         QFile::remove(keep);
         QVERIFY(QFile::copy(m_path, keep));
@@ -1751,7 +1751,7 @@ void AnnotationsTest::drawsInstalledFonts()
     QVERIFY(inked(*doc, 0, changed.rect) > 0.02);
     QString error;
     QVERIFY2(doc->save(m_path, &error), qPrintable(error));
-    const QString keep = qEnvironmentVariable("NOTEIT_KEEP_SAVED_FONT");
+    const QString keep = qEnvironmentVariable("POSTILLA_KEEP_SAVED_FONT");
     if (!keep.isEmpty()) {
         QFile::remove(keep);
         QVERIFY(QFile::copy(m_path, keep));
@@ -2009,7 +2009,7 @@ void AnnotationsTest::redrawsChangedPages()
 void AnnotationsTest::lockedDocumentCantBeAnnotated()
 {
     QString error;
-    auto doc = MuDocument::open(QStringLiteral(NOTEIT_TEST_DATA "/locked.pdf"), &error);
+    auto doc = MuDocument::open(QStringLiteral(POSTILLA_TEST_DATA "/locked.pdf"), &error);
     QVERIFY(doc);
     QVERIFY(!doc->canAnnotate());
     QCOMPARE(doc->addNote(0, QPointF(10, 10), kYellow), 0);
@@ -2329,7 +2329,7 @@ void AnnotationsTest::documentInsertsPagesFromFiles()
     QVERIFY(doc.lastError().contains(QStringLiteral("no page 6")));
     QVERIFY(doc.undo());
     QCOMPARE(PdfDocument::pageCountOfFile(url), 2);
-    QCOMPARE(PdfDocument::pageCountOfFile(QUrl::fromLocalFile(QStringLiteral(NOTEIT_TEST_DATA "/locked.pdf"))), -2);
+    QCOMPARE(PdfDocument::pageCountOfFile(QUrl::fromLocalFile(QStringLiteral(POSTILLA_TEST_DATA "/locked.pdf"))), -2);
     QCOMPARE(PdfDocument::pageCountOfFile(QUrl::fromLocalFile(m_dir.filePath(QStringLiteral("none.pdf")))), -1);
 
     // A merge: at the end.
@@ -2345,7 +2345,7 @@ void AnnotationsTest::documentInsertsPagesFromFiles()
     }
     QCOMPARE(doc.insertPages({url, QUrl::fromLocalFile(notPdf)}, 0), 0);
     QVERIFY(doc.lastError().contains(QStringLiteral("not.pdf")));
-    QCOMPARE(doc.insertPages({QUrl::fromLocalFile(QStringLiteral(NOTEIT_TEST_DATA "/locked.pdf"))}, 0), 0);
+    QCOMPARE(doc.insertPages({QUrl::fromLocalFile(QStringLiteral(POSTILLA_TEST_DATA "/locked.pdf"))}, 0), 0);
     QVERIFY(doc.lastError().contains(QStringLiteral("password")));
     QCOMPARE(doc.pageCount(), count + 2);
 

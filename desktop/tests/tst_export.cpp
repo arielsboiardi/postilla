@@ -23,7 +23,7 @@ class ExportTest : public QObject
     Q_OBJECT
 
 private:
-    static QString shared(const char *name) { return QStringLiteral(NOTEIT_SHARED_TEST_DATA "/") + QLatin1String(name); }
+    static QString shared(const char *name) { return QStringLiteral(POSTILLA_SHARED_TEST_DATA "/") + QLatin1String(name); }
 
     static std::shared_ptr<MuDocument> open(const QString &path)
     {
@@ -37,8 +37,8 @@ private:
     /// Writes an export to desktop/tests/output.
     static void keep(const QByteArray &data, const QString &name)
     {
-        QDir().mkpath(QStringLiteral(NOTEIT_TEST_OUTPUT));
-        QFile file(QStringLiteral(NOTEIT_TEST_OUTPUT "/") + name);
+        QDir().mkpath(QStringLiteral(POSTILLA_TEST_OUTPUT));
+        QFile file(QStringLiteral(POSTILLA_TEST_OUTPUT "/") + name);
         QVERIFY(file.open(QIODevice::WriteOnly));
         file.write(data);
     }
@@ -96,7 +96,7 @@ private slots:
     {
         QTemporaryDir dir;
         const QString path = dir.filePath(QStringLiteral("text.pdf"));
-        QVERIFY(QFile::copy(QStringLiteral(NOTEIT_TEST_DATA "/text.pdf"), path));
+        QVERIFY(QFile::copy(QStringLiteral(POSTILLA_TEST_DATA "/text.pdf"), path));
         auto doc = open(path);
         QVERIFY(doc);
         const auto quick = doc->search(0, QStringLiteral("quick"));

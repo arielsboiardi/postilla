@@ -1,6 +1,6 @@
-# NoteIt for Windows and Linux
+# Postilla for Windows and Linux
 
-The desktop version of NoteIt, built with **Qt 6 (Qt Quick)**, **C++17** and **MuPDF**.
+The desktop version of Postilla, built with **Qt 6 (Qt Quick)**, **C++17** and **MuPDF**.
 The Apple version (SwiftUI + PDFKit) lives at the root of this repository. Both save
 standard PDF annotations, so files move freely between them.
 
@@ -100,7 +100,7 @@ downloads version 1.5.0 with git when configuring. It needs Qt's private headers
 brew install qt mupdf ninja cmake
 cmake -S desktop -B desktop/build -G Ninja -DCMAKE_PREFIX_PATH="$(brew --prefix qt)" -DMUPDF_ROOT="$(brew --prefix mupdf)"
 cmake --build desktop/build
-open desktop/build/NoteIt.app
+open desktop/build/Postilla.app
 ```
 
 ### Linux (Debian/Ubuntu)
@@ -140,7 +140,7 @@ cmake --build desktop/build && ctest --test-dir desktop/build --output-on-failur
 
 They use the PDFs in `tests/data/` (regenerate them with `tests/data/make-fixtures.sh`)
 and drive the real interface offscreen, with simulated mouse and keyboard input. Each
-suite also runs as on Windows (`*-other`) and Linux (`*-linux`): `NOTEIT_PLATFORM=windows`
+suite also runs as on Windows (`*-other`) and Linux (`*-linux`): `POSTILLA_PLATFORM=windows`
 (or `other`) or `=linux` makes a Mac build use those shortcuts, the ≡ menu and that
 system's window buttons in a frameless window, which also helps to try them by hand.
 
@@ -164,15 +164,15 @@ system's window buttons in a frameless window, which also helps to try them by h
 
 ## Checking the interface without a screen
 
-`NOTEIT_SNAPSHOT=out.png` saves the window after 2.5 s and quits:
+`POSTILLA_SNAPSHOT=out.png` saves the window after 2.5 s and quits:
 
 ```bash
-NOTEIT_SNAPSHOT=out.png QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software ./NoteIt file.pdf
+POSTILLA_SNAPSHOT=out.png QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software ./Postilla file.pdf
 ```
 
 ## License
 
-GPL-3.0-or-later, like the rest of NoteIt. MuPDF is licensed under the AGPL-3.0, so a
+GPL-3.0-or-later, like the rest of Postilla. MuPDF is licensed under the AGPL-3.0, so a
 build of this app that includes MuPDF is distributed under the AGPL-3.0 as a whole.
 QWindowKit is licensed under the Apache-2.0; Windows and Linux builds that include it
 must ship its licence notice.

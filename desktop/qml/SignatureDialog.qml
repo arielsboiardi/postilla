@@ -2,7 +2,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Dialogs
-import NoteIt
+import Postilla
 
 // Makes a signature to keep: drawn on a pad, a name typed in a handwriting font, or made
 // from a file (a picture becomes ink in the chosen colour; PDF and SVG stay vectors, in

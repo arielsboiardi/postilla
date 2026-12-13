@@ -2,7 +2,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Shapes
-import NoteIt
+import Postilla
 
 // A line's thickness (presets or any value), dashes and opacity, and an open Line's
 // arrows: for a drawing, a Line or an area's outline. The format bar shows one section

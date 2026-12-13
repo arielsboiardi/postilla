@@ -44,7 +44,7 @@ private:
     [[maybe_unused]] QStringList m_cupsOptions;
 };
 
-#ifdef NOTEIT_HAS_CUPS
+#ifdef POSTILLA_HAS_CUPS
 /// Linux: Printers::driverOptions() for a PPD file, with `marked` ({ option: choice })
 /// chosen over its defaults. Empty if it can't be read.
 QVariantMap ppdOptions(const QString &path, const QVariantMap &marked = {});

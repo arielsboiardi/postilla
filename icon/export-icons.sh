@@ -11,7 +11,7 @@
 # Writes, under the output root:
 #   apple/Postilla/Workspace/Assets.xcassets/AppIcon.appiconset/mac-{16…1024}.png   macOS
 #   apple/Postilla/Workspace/Assets.xcassets/AppIcon.appiconset/ios-1024.png        iOS
-#   desktop/platform/windows/NoteIt.ico                                             Windows
+#   desktop/platform/windows/Postilla.ico                                           Windows
 # Linux needs nothing more: the Flatpak installs mac-256.png.
 #
 # Needs Inkscape and ImageMagick (brew install --cask inkscape; brew install imagemagick).
@@ -50,6 +50,6 @@ magick "$tmp/ios.png" -crop 1648x1648+200+200 +repage -resize 1024x1024 \
 sizes=(16 24 32 48 64 128 256)
 layers=()
 for s in "${sizes[@]}"; do png "$(source_for $s)" $s "$tmp/win-$s.png"; layers+=("$tmp/win-$s.png"); done
-magick "${layers[@]}" "$windows/NoteIt.ico"
+magick "${layers[@]}" "$windows/Postilla.ico"
 
 echo "Icons written under $root"

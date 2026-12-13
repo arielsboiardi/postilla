@@ -2,10 +2,10 @@
 import QtQuick
 import QtQuick.Effects
 import QtQuick.Templates as T
-import NoteIt
+import Postilla
 
 // Menus in the app's style: a rounded card like the islands, with compact rows. Files
-// that import NoteIt after QtQuick.Controls get this instead of the Basic style's menu.
+// that import Postilla after QtQuick.Controls get this instead of the Basic style's menu.
 // (Native menus, such as the macOS menu bar, keep the system's look.)
 T.Menu {
     id: control

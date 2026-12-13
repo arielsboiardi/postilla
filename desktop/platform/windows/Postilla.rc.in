@@ -3,7 +3,7 @@
 // version (see CMakeLists.txt).
 #include <winver.h>
 
-IDI_ICON1 ICON "@CMAKE_CURRENT_SOURCE_DIR@/platform/windows/NoteIt.ico"
+IDI_ICON1 ICON "@CMAKE_CURRENT_SOURCE_DIR@/platform/windows/Postilla.ico"
 
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,0
@@ -21,9 +21,9 @@ BEGIN
             VALUE "CompanyName", "Ariel S. Boiardi"
             VALUE "FileDescription", "Postilla"
             VALUE "FileVersion", "@PROJECT_VERSION@"
-            VALUE "InternalName", "NoteIt"
+            VALUE "InternalName", "Postilla"
             VALUE "LegalCopyright", "Copyright (C) 2026 Ariel S. Boiardi. GPL-3.0-or-later."
-            VALUE "OriginalFilename", "NoteIt.exe"
+            VALUE "OriginalFilename", "Postilla.exe"
             VALUE "ProductName", "Postilla"
             VALUE "ProductVersion", "@PROJECT_VERSION@"
         END

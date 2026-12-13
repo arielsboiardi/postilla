@@ -2,7 +2,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Effects
-import NoteIt
+import Postilla
 
 // Styles the tooltip that buttons share (`ToolTip.text` and friends) like a small
 // island: a rounded card with a hairline edge and a soft shadow, instead of the Basic

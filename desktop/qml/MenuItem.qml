@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 import QtQuick.Templates as T
-import NoteIt
+import Postilla
 
 // A menu row: a check mark column on the left, the title, and the shortcut (or a
 // submenu arrow) on the right. The highlighted row is filled with the accent colour.

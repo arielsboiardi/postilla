@@ -126,14 +126,14 @@ QVariantMap Printers::driverSettings(const QString &, const QVariantMap &)
 }
 #endif
 
-#if !defined(NOTEIT_HAS_CUPS)
+#if !defined(POSTILLA_HAS_CUPS)
 QVariantMap Printers::driverOptions(const QString &)
 {
     return {};
 }
 #endif
 
-#if !defined(Q_OS_WIN) && !defined(NOTEIT_HAS_CUPS)
+#if !defined(Q_OS_WIN) && !defined(POSTILLA_HAS_CUPS)
 Printing::DriverSettings::DriverSettings(const QVariantMap &)
 {
 }

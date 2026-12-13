@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 import QtQuick.Controls.Basic
-import NoteIt
+import Postilla
 
 // Settings (⌘, on macOS, in the app menu; Ctrl+, elsewhere, under Edit), like the Apple
 // app's Settings window: grouped sections, each setting with a line saying what it does.

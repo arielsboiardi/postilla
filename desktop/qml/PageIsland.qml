@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 import QtQuick.Controls.Basic
-import NoteIt
+import Postilla
 
 // The page number as a narrow island in the bottom-right corner, as wide as the toolbar's
 // islands are tall: up, the page as a fraction (this one over the count, typed in to go

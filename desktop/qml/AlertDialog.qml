@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 import QtQuick.Controls.Basic
-import NoteIt
+import Postilla
 
 // An alert in the app's own style, for Windows and Linux (macOS shows the system's, see
 // Platform.alert). show() takes { message, informative, buttons, cancelIndex, warning }

@@ -200,7 +200,7 @@ final class AnnotationExportTests: XCTestCase {
     static func open(_ name: String) throws -> PDFDocument {
         let url = data.appendingPathComponent(name)
         let document = try XCTUnwrap(PDFDocument(url: url),
-                                     "\(name) is missing: make it with NOTEIT_MAKE_FIXTURES=1 (see TestData/README.md)")
+                                     "\(name) is missing: make it with POSTILLA_MAKE_FIXTURES=1 (see TestData/README.md)")
         ReplaceLinks.linkPairs(in: document)
         return document
     }
@@ -210,12 +210,12 @@ final class AnnotationExportTests: XCTestCase {
         try export.write(to: output.appendingPathComponent(name))
     }
 
-    /// Makes the documents in `apple/TestData` again, when NOTEIT_MAKE_FIXTURES is set
-    /// (`TEST_RUNNER_NOTEIT_MAKE_FIXTURES=1 xcodebuild test …`). The expected Markdown,
+    /// Makes the documents in `apple/TestData` again, when POSTILLA_MAKE_FIXTURES is set
+    /// (`TEST_RUNNER_POSTILLA_MAKE_FIXTURES=1 xcodebuild test …`). The expected Markdown,
     /// `export-marks.md`, is written by hand.
     func testMakeFixtures() throws {
-        guard ProcessInfo.processInfo.environment["NOTEIT_MAKE_FIXTURES"] != nil else {
-            throw XCTSkip("Set NOTEIT_MAKE_FIXTURES to make the test documents again")
+        guard ProcessInfo.processInfo.environment["POSTILLA_MAKE_FIXTURES"] != nil else {
+            throw XCTSkip("Set POSTILLA_MAKE_FIXTURES to make the test documents again")
         }
         func save(_ document: PDFDocument, as name: String) throws {
             // No one's name (PDFKit would put the Mac account's, and the files are

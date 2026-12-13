@@ -2,7 +2,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Effects
-import NoteIt
+import Postilla
 
 // A note as a paper card tinted with its colour: type straight into it, pick a colour,
 // or delete it. Like NoteCard in the Apple app; paper-coloured in dark mode too.

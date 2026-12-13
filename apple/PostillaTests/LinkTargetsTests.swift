@@ -262,7 +262,7 @@ final class LinkTargetsTests: XCTestCase {
     /// A document from `apple/TestData`, opened as the app opens one.
     static func open(_ name: String) throws -> PDFDocument {
         let document = try XCTUnwrap(PDFDocument(url: data.appendingPathComponent(name)),
-                                     "\(name) is missing: make it with NOTEIT_MAKE_FIXTURES=1 (see TestData/README.md)")
+                                     "\(name) is missing: make it with POSTILLA_MAKE_FIXTURES=1 (see TestData/README.md)")
         _ = EditorState(document: document)
         return document
     }
@@ -274,10 +274,10 @@ final class LinkTargetsTests: XCTestCase {
         try save.write(to: folder.appendingPathComponent(name))
     }
 
-    /// Makes `links.pdf` and `links-damaged.pdf` again, when NOTEIT_MAKE_FIXTURES is set.
+    /// Makes `links.pdf` and `links-damaged.pdf` again, when POSTILLA_MAKE_FIXTURES is set.
     func testMakeFixtures() throws {
-        guard ProcessInfo.processInfo.environment["NOTEIT_MAKE_FIXTURES"] != nil else {
-            throw XCTSkip("Set NOTEIT_MAKE_FIXTURES to make the test documents again")
+        guard ProcessInfo.processInfo.environment["POSTILLA_MAKE_FIXTURES"] != nil else {
+            throw XCTSkip("Set POSTILLA_MAKE_FIXTURES to make the test documents again")
         }
         try Self.linksPDF(damaged: false).write(to: Self.data.appendingPathComponent("links.pdf"))
         try Self.linksPDF(damaged: true).write(to: Self.data.appendingPathComponent("links-damaged.pdf"))

@@ -54,15 +54,15 @@ jobs:
         with:
           manifest-path: desktop/flatpak/io.github.arielsboiardi.NoteIt.yml
           arch: ${{ matrix.arch }}
-          stop-at-module: noteit
+          stop-at-module: postilla
           upload-artifact: false
 
-      # Then the app on top of it; runs the tests; uploads NoteIt.flatpak as the artifact
-      # NoteIt-<arch>.flatpak.
-      - name: Build NoteIt
+      # Then the app on top of it; runs the tests; uploads Postilla.flatpak as the artifact
+      # Postilla-<arch>.flatpak.
+      - name: Build Postilla
         uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
-          bundle: NoteIt.flatpak
+          bundle: Postilla.flatpak
           manifest-path: desktop/flatpak/io.github.arielsboiardi.NoteIt.yml
           arch: ${{ matrix.arch }}
           restore-cache: false
@@ -137,17 +137,17 @@ jobs:
       - name: Package
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force dist/NoteIt | Out-Null
-          Copy-Item desktop/build/NoteIt.exe dist/NoteIt/
-          windeployqt --release --qmldir desktop/qml --no-translations dist/NoteIt/NoteIt.exe
-          Copy-Item LICENSE dist/NoteIt/LICENSE.txt
-          Copy-Item mupdf-win/COPYING dist/NoteIt/MuPDF-COPYING.txt
-          Copy-Item desktop/build/_deps/qwindowkit-src/LICENSE dist/NoteIt/QWindowKit-LICENSE.txt
+          New-Item -ItemType Directory -Force dist/Postilla | Out-Null
+          Copy-Item desktop/build/Postilla.exe dist/Postilla/
+          windeployqt --release --qmldir desktop/qml --no-translations dist/Postilla/Postilla.exe
+          Copy-Item LICENSE dist/Postilla/LICENSE.txt
+          Copy-Item mupdf-win/COPYING dist/Postilla/MuPDF-COPYING.txt
+          Copy-Item desktop/build/_deps/qwindowkit-src/LICENSE dist/Postilla/QWindowKit-LICENSE.txt
 
       - uses: actions/upload-artifact@v4
         with:
-          name: NoteIt-Windows
-          path: dist/NoteIt
+          name: Postilla-Windows
+          path: dist/Postilla
 
       - name: Test
         run: ctest --test-dir desktop/build --output-on-failure

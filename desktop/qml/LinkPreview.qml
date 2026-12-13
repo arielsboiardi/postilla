@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 import QtQuick.Effects
-import NoteIt
+import Postilla
 
 // The card shown while hovering a link: the part of the page it leads to, recoloured
 // like the pages, with a caption ("Page 12", "Reference 4 · page 9"); for web links,

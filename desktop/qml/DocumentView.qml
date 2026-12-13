@@ -4,7 +4,7 @@ import QtQuick.Controls.Basic
 import QtQuick.Dialogs
 import QtQuick.Effects
 import QtQuick.Shapes
-import NoteIt
+import Postilla
 
 // Continuous vertical scrolling through the pages, with zoom.
 //

@@ -2,7 +2,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 // After Controls: the app's Menu, not the Basic style's.
-import NoteIt
+import Postilla
 
 // Three floating islands, as in the Apple app: the sidebar, page layout, Overview and the
 // Hand on the left; the Annotate and Fill & Sign tabs in the middle (the open one's tools
