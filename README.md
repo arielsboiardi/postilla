@@ -1,11 +1,42 @@
-# Postilla
+<p align="center">
+  <img src="apple/Postilla/Workspace/Assets.xcassets/AppIcon.appiconset/mac-256.png" width="128" height="128" alt="Postilla's icon: the page of an old book, with an illuminated P and notes in the margin">
+</p>
 
-A free, open-source PDF reader and annotator for macOS, iPadOS, iOS, Windows and Linux: no
-subscription, no account, no cloud. Your documents never leave your device.
+<h1 align="center">Postilla</h1>
 
+<p align="center">
+  <b>Read PDFs and write in their margins, as readers always have.</b><br>
+  A free, open-source PDF reader and annotator for Mac, Windows and Linux.<br>
+  No subscription, no account, no cloud.
+</p>
+
+<p align="center">
+  <a href="https://github.com/arielsboiardi/postilla/releases/latest/download/Postilla-macOS.zip"><img src="docs/download/macos.svg" width="260" height="72" alt="Download for macOS"></a>
+  <a href="https://github.com/arielsboiardi/postilla/releases/latest/download/Postilla-Windows-x64.zip"><img src="docs/download/windows.svg" width="260" height="72" alt="Download for Windows"></a>
+  <a href="https://github.com/arielsboiardi/postilla/releases/latest/download/Postilla-Linux-x86_64.flatpak"><img src="docs/download/linux.svg" width="260" height="72" alt="Download for Linux"></a>
+</p>
+
+<p align="center">
+  <sub>
+    Linux on ARM: <a href="https://github.com/arielsboiardi/postilla/releases/latest/download/Postilla-Linux-aarch64.flatpak">aarch64 Flatpak</a> ·
+    <a href="https://github.com/arielsboiardi/postilla/releases">All releases and install notes</a> ·
+    iPhone and iPad: not released yet ·
+    <a href="#build">Build from source</a>
+  </sub>
+</p>
+
+> [!NOTE]
+> **NoteIt is now Postilla.** Same app, new name: a *postilla* is a note written in the
+> margin of a medieval book, which is what this app is for. This repository moved from
+> `arielsboiardi/noteit` to `arielsboiardi/postilla`, and the old links redirect. Files you
+> annotated with NoteIt open in Postilla just as before.
+
+> [!WARNING]
 > **Early version.** Postilla is young (0.x): expect rough edges and changes between
 > versions. Annotations are standard, so other readers can always open your files, but
 > keep backups of the ones that matter. Bug reports are welcome.
+
+![A page proofread in Postilla and exported: the page with its marks, and beside it, in a wider margin, each edit written out, numbered and tied to its mark by a line](docs/export-proof.png)
 
 ## What sets it apart
 
@@ -22,7 +53,6 @@ subscription, no account, no cloud. Your documents never leave your device.
   edit and note is written out, numbered and tied to its mark: "Replace “recieve” →
   “receive”", "Insert “always” after “cannot”". Send it as a PDF, print it, or export the
   same list as Markdown. The original file isn't touched.
-  ![A page proofread in Postilla and exported: the page with its marks, and beside it, in a wider margin, each edit written out, numbered and tied to its mark by a line](docs/export-proof.png)
 - **Marks you can fix.** Drag the handles at a highlight's ends to change the text it
   covers; touching marks of the same kind and colour join into one.
 - **Lines you can reshape.** The pen draws freehand or a smooth line through points you
