@@ -62,7 +62,7 @@ final class AnnotationTests: XCTestCase {
         XCTAssertEqual(try page.annotationIDs.map(\.number), [10, 11])
     }
 
-    /// The Replace pair NoteIt needs: a strikeout grouped with its caret by /IRT.
+    /// The Replace pair Postilla needs: a strikeout grouped with its caret by /IRT.
     func testReplacePair() throws {
         let original = try Fixtures.data("classic.pdf")
         let document = try Document(data: original)

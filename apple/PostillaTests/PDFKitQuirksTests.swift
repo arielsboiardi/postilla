@@ -2,7 +2,7 @@ import Palimpsest
 import PDFKit
 import XCTest
 
-/// What PDFKit does that NoteIt works around, each checked as PDFKit does it now (macOS
+/// What PDFKit does that Postilla works around, each checked as PDFKit does it now (macOS
 /// 27.2). A test here failing means PDFKit changed: the workaround it names may no longer
 /// be needed, or may now do harm. Check it, then change the test to what PDFKit does.
 final class PDFKitQuirksTests: XCTestCase {
@@ -28,7 +28,7 @@ final class PDFKitQuirksTests: XCTestCase {
     /// Once a page moves, PDFKit gives every link that goes to a named destination (as
     /// LaTeX writes them) a page reference, as /Dest and in /A: saved, those links have
     /// both, which ISO 32000 forbids (12.5.6.5), and the names are lost. Worked around by
-    /// never taking a link's /A or /Dest for an edit (`FileBridge.Options.noteIt`).
+    /// never taking a link's /A or /Dest for an edit (`FileBridge.Options.postilla`).
     func testMovingAPageGivesLinksADestination() throws {
         let pdf = try document("beamer.pdf")
         let editor = EditorState(document: pdf)
@@ -41,7 +41,7 @@ final class PDFKitQuirksTests: XCTestCase {
 
     /// A subclass's drawing (`draw(with:in:)`) is given the page's space as it is: not
     /// turned and cropped as the page is shown, as PDFKit does for its own annotations.
-    /// Worked around in `StoreAnnotation.draw` and, for NoteIt's own drawings (stamps,
+    /// Worked around in `StoreAnnotation.draw` and, for Postilla's own drawings (stamps,
     /// notes' post-its, squiggly underlines, carets), in `AnnotationSpace`.
     func testASubclassDrawsInThePagesSpaceUnturned() throws {
         final class Red: PDFAnnotation {
@@ -72,7 +72,7 @@ final class PDFKitQuirksTests: XCTestCase {
     }
 
     /// A note (Text annotation) smaller than 24 points is read as 24 points, keeping its
-    /// top-left corner. NoteIt's notes are 24 points (`AnnotationFactory.note`), so they
+    /// top-left corner. Postilla's notes are 24 points (`AnnotationFactory.note`), so they
     /// look the same once their file is opened again; were PDFKit to stop, they could be
     /// any size.
     func testSmallNotesAreReadAs24Points() throws {

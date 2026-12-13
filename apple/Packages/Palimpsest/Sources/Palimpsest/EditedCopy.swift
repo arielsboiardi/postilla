@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // Taking an editor's changes from a copy of the document that another library wrote
-// (PDFKit, for NoteIt), as an incremental update of the original (ISO 32000-2, 7.5.6).
+// (PDFKit, for Postilla), as an incremental update of the original (ISO 32000-2, 7.5.6).
 //
 // The copy is trusted only for what the editor changed: the caller says which of its
 // pages and annotations are the original's, and which of those changed. Everything else

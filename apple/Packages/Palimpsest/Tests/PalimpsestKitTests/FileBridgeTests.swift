@@ -40,7 +40,7 @@ final class FileBridgeTests: XCTestCase {
         }
     }
 
-    /// A text box as NoteIt makes one.
+    /// A text box as Postilla makes one.
     private static func textBox(at point: CGPoint) -> PDFAnnotation {
         let box = PDFAnnotation(bounds: CGRect(origin: point, size: CGSize(width: 80, height: 24)), forType: .freeText, withProperties: nil)
         box.font = NSFont(name: "Helvetica-Bold", size: 14)

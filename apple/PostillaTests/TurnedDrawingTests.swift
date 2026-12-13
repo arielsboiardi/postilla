@@ -1,7 +1,7 @@
 import PDFKit
 import XCTest
 
-/// What NoteIt draws itself (stamps and signatures, notes' post-its, squiggly
+/// What Postilla draws itself (stamps and signatures, notes' post-its, squiggly
 /// underlines, carets) is drawn where the annotation is, turned with its page, at every
 /// turn: on screen, and in the drawing PDFKit saves for it.
 final class TurnedDrawingTests: XCTestCase {

@@ -33,5 +33,5 @@ so the results can be opened in Preview, Acrobat or mutool and compared with the
 | `broken-truncated.pdf` | FixtureMaker | `classic.pdf` cut off inside its last object (/Info) |
 | `encrypted.pdf` | `mutool clean -E aes-256 -O owner classic.pdf` | AES-256 with an empty user password: Palimpsest must refuse to write it |
 | `coregraphics.pdf` | Core Graphics | Two pages drawn with `CGContext`, as Apple's PDF writer lays out a file |
-| `appearance-drawing.pdf` | Core Graphics | A 24 × 24 page with a half-transparent circle: an annotation appearance drawn the way NoteIt will draw them |
+| `appearance-drawing.pdf` | Core Graphics | A 24 × 24 page with a half-transparent circle: an annotation appearance drawn the way Postilla will draw them |
 | `pdfkit-saved.pdf` | PDFKit | `coregraphics.pdf` with a note added and saved by PDFKit (`dataRepresentation`) |

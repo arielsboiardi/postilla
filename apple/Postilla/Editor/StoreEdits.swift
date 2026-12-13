@@ -4,27 +4,27 @@ import PDFKit
 
 // The trial setting "Edit without PDFKit" (`ReadingSettings.palimpsestAreas`): areas,
 // drawings and lines are kept by Palimpsest (`EditableFile`) and shown by PDFKit through
-// stand-ins. NoteIt's editing code still changes a stand-in's PDFKit properties, as for
+// stand-ins. Postilla's editing code still changes a stand-in's PDFKit properties, as for
 // any annotation; each edit then becomes a change to the file's objects, its keys
 // written by `StoreKeys` and its appearance drawn by Palimpsest (areas) or by PDFKit as a
 // brush (the rest), and is undone by putting the objects back.
 
 extension EditableFile {
-    /// The types NoteIt edits in Palimpsest: areas, drawings and lines (a line is a Line
+    /// The types Postilla edits in Palimpsest: areas, drawings and lines (a line is a Line
     /// when straight and Ink when curved, and turns from one to the other).
-    static let noteItTypes: Set<PDFName> = ["Square", "Circle", "Ink", "Line"]
+    static let appTypes: Set<PDFName> = ["Square", "Circle", "Ink", "Line"]
 
-    /// A file with those kept by Palimpsest, their stand-ins showing NoteIt's own keys.
-    static func noteIt(data: Data) throws -> EditableFile {
-        try EditableFile(data: data, ownedTypes: noteItTypes) { standIn, d in
-            StoreKeys.mirrorNoteItKeys(d, onto: standIn)
+    /// A file with those kept by Palimpsest, their stand-ins showing the app's own keys.
+    static func postilla(data: Data) throws -> EditableFile {
+        try EditableFile(data: data, ownedTypes: appTypes) { standIn, d in
+            StoreKeys.mirrorAppKeys(d, onto: standIn)
             standIn.applyStoredStyle()
         }
     }
 }
 
-/// An annotation's keys, from the properties NoteIt's editing code gives it: what
-/// PDFKit's writer did, done by NoteIt, for the types Palimpsest keeps.
+/// An annotation's keys, from the properties Postilla's editing code gives it: what
+/// PDFKit's writer did, done by Postilla, for the types Palimpsest keeps.
 enum StoreKeys {
     static func write(_ a: PDFAnnotation, into d: inout PDFDictionary) {
         let subtype = PDFName(a.subtypeName)
@@ -32,9 +32,9 @@ enum StoreKeys {
         d["Rect"] = .rect(a.bounds.standardized)
         d["C"] = components(a.color)
         d["CA"] = nil
-        writeNoteItKeys(of: a, into: &d)
+        writeAppKeys(of: a, into: &d)
         let opacity = Double(a.opacity)
-        d["NoteItOpacity"] = opacity < 0.999 ? .number(opacity) : nil
+        d["PostillaOpacity"] = opacity < 0.999 ? .number(opacity) : nil
         var bs: PDFDictionary = ["Type": .name("Border"), "S": .name("S"), "W": .number(Double(a.lineWidth))]
         if let border = a.border, border.style == .dashed, border.lineWidth > 0,
            let pattern = border.dashPattern as? [NSNumber], !pattern.isEmpty {
@@ -49,15 +49,15 @@ enum StoreKeys {
         case "Square", "Circle":
             if let fill = a.fillColor {
                 d["IC"] = components(fill)
-                d["NoteItFillOpacity"] = .number(Double(a.fillOpacity))
+                d["PostillaFillOpacity"] = .number(Double(a.fillOpacity))
             } else {
                 d["IC"] = nil
-                d["NoteItFillOpacity"] = nil
+                d["PostillaFillOpacity"] = nil
             }
             if a.hasOutline {
-                d["NoteItNoOutline"] = nil
+                d["PostillaNoOutline"] = nil
             } else {
-                d["NoteItNoOutline"] = .bool(true)
+                d["PostillaNoOutline"] = .bool(true)
                 d["BS"] = .dictionary(["Type": .name("Border"), "S": .name("S"), "W": .integer(0)])
             }
         case "Ink":
@@ -82,8 +82,8 @@ enum StoreKeys {
         let d = annotation.dictionary
         switch annotation.subtype {
         case "Square", "Circle":
-            return try Appearance.drawShape(annotation, lineOpacity: d.number("NoteItOpacity") ?? 1,
-                                            fillOpacity: d.number("NoteItFillOpacity") ?? 1, in: document)
+            return try Appearance.drawShape(annotation, lineOpacity: d.number("PostillaOpacity") ?? 1,
+                                            fillOpacity: d.number("PostillaFillOpacity") ?? 1, in: document)
         default:
             guard let picture = StoreAnnotation.pdfKitPicture(of: shown) else {
                 throw PalimpsestError.refused("PDFKit can't draw the annotation")
@@ -92,29 +92,42 @@ enum StoreKeys {
         }
     }
 
-    // MARK: NoteIt's keys
+    // MARK: The app's keys
 
-    /// NoteIt's own keys (/NoteIt…), which PDFKit holds for it: the dictionary takes the
-    /// annotation's, and loses those it no longer has.
-    private static func writeNoteItKeys(of a: PDFAnnotation, into d: inout PDFDictionary) {
-        for key in d.map(\.key) where key.string.hasPrefix("NoteIt") { d[key] = nil }
+    /// The app's own keys (/Postilla…), which PDFKit holds for it: the dictionary takes the
+    /// annotation's, and loses those it no longer has. Keys a file has from before the
+    /// rename (/NoteIt…) go: the stand-in holds them under the new names.
+    private static func writeAppKeys(of a: PDFAnnotation, into d: inout PDFDictionary) {
+        for key in d.map(\.key) where isAppKey(key.string) { d[key] = nil }
         for (key, value) in a.annotationKeyValues {
             guard let name = (key as? String).map({ $0.hasPrefix("/") ? String($0.dropFirst()) : $0 }),
-                  name.hasPrefix("NoteIt"), let object = pdfObject(value, names: name == "NoteItLineEndings") else { continue }
+                  name.hasPrefix("Postilla"), let object = pdfObject(value, names: name == "PostillaLineEndings") else { continue }
             d[PDFName(name)] = object
         }
     }
 
-    static func mirrorNoteItKeys(_ d: PDFDictionary, onto a: PDFAnnotation) {
+    /// The file's keys of the app onto `a`, under their present names: `PDFAnnotation`'s
+    /// `storedValue` and `setStored` read and write those.
+    static func mirrorAppKeys(_ d: PDFDictionary, onto a: PDFAnnotation) {
         for (key, _) in a.annotationKeyValues {
-            guard let name = key as? String, name.dropFirst(name.hasPrefix("/") ? 1 : 0).hasPrefix("NoteIt") else { continue }
+            guard let name = key as? String, isAppKey(String(name.dropFirst(name.hasPrefix("/") ? 1 : 0))) else { continue }
             a.removeValue(forAnnotationKey: PDFAnnotationKey(rawValue: name.hasPrefix("/") ? name : "/" + name))
         }
-        for (key, value) in d where key.string.hasPrefix("NoteIt") {
+        for (key, value) in d where isAppKey(key.string) {
             if let object = foundationValue(value) {
-                a.setValue(object, forAnnotationKey: PDFAnnotationKey(rawValue: "/" + key.string))
+                a.setValue(object, forAnnotationKey: PDFAnnotationKey(rawValue: "/" + presentName(key.string)))
             }
         }
+    }
+
+    /// One of the app's keys, under its name or the one it had before the rename (NoteIt).
+    private static func isAppKey(_ name: String) -> Bool {
+        name.hasPrefix("Postilla") || name.hasPrefix("NoteIt")
+    }
+
+    /// A key of the app as it's named now.
+    private static func presentName(_ name: String) -> String {
+        name.hasPrefix("NoteIt") ? "Postilla" + name.dropFirst("NoteIt".count) : name
     }
 
     private static func pdfObject(_ value: Any, names: Bool) -> PDFObject? {
@@ -175,7 +188,7 @@ extension EditorState {
         return store.owns(type: annotation.type)
     }
 
-    /// Makes what NoteIt's editing code did to a stand-in's properties a change to the
+    /// Makes what Postilla's editing code did to a stand-in's properties a change to the
     /// file, with an undo step. Nothing changed: nothing recorded.
     func commitStore(_ standIn: StoreAnnotation, actionName: String) {
         guard let store, let page = standIn.page, let pageID = store.pageID(of: page) else { return }

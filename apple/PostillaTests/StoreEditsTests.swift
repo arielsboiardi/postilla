@@ -16,12 +16,12 @@ final class StoreEditsTests: XCTestCase {
 
         init(_ name: String) throws {
             original = try Data(contentsOf: SaveIntegrityTests.data.appendingPathComponent(name))
-            store = try EditableFile.noteIt(data: original)
+            store = try EditableFile.postilla(data: original)
             editor = EditorState(document: store.pdf)
             editor.store = store
             undo.groupsByEvent = false
             editor.undoManager = undo
-            bridge = try FileBridge(data: original, document: store.pdf, options: .noteIt, store: store)
+            bridge = try FileBridge(data: original, document: store.pdf, options: .postilla, store: store)
             // As the document sets it.
             editor.writePages = { [bridge, pdf = store.pdf] indices in try bridge.pdfData(ofPages: indices, of: pdf) }
         }
@@ -97,7 +97,7 @@ final class StoreEditsTests: XCTestCase {
         // The saved file looks as the document did.
         let reread = try XCTUnwrap(PDFDocument(data: saved.data))
         XCTAssertLessThan(Self.difference(session.pdf, reread), 0.001)
-        // As the app reads it back with PDFKit alone: NoteIt's style, as edited.
+        // As the app reads it back with PDFKit alone: Postilla's style, as edited.
         EditorState.readAppState(of: reread)
         let back = try XCTUnwrap(reread.page(at: 0)?.annotations.filter { $0.type == "Square" }.last)
         XCTAssertEqual(back.bounds.minX, x, accuracy: 0.01)
@@ -106,7 +106,7 @@ final class StoreEditsTests: XCTestCase {
         XCTAssertEqual(back.fillOpacity, 0.4, accuracy: 0.001)
         XCTAssertTrue(PDFAnnotation.sameColor(back.color, .systemGreen))
         // And with the store: the same.
-        let again = try EditableFile.noteIt(data: saved.data)
+        let again = try EditableFile.postilla(data: saved.data)
         let standIn = try XCTUnwrap(again.pdf.page(at: 0)?.annotations.filter { $0.type == "Square" }.last)
         XCTAssertEqual(standIn.opacity, 0.6, accuracy: 0.001)
         XCTAssertTrue(PDFAnnotation.sameColor(standIn.color, .systemGreen))
@@ -230,7 +230,7 @@ final class StoreEditsTests: XCTestCase {
             XCTAssertLessThan(muPDF - baseline, 0.01, "MuPDF draws them otherwise than the screen")
             XCTAssertGreaterThan(drawn, 0.02, "MuPDF doesn't draw them")
         }
-        // NoteIt reads the line back as a line it can edit.
+        // Postilla reads the line back as a line it can edit.
         EditorState.readAppState(of: reread)
         let back = try XCTUnwrap(reread.page(at: 0)?.annotations.last { $0.isSpline })
         XCTAssertEqual(back.splinePoints?.count, 3)
@@ -267,7 +267,7 @@ final class StoreEditsTests: XCTestCase {
         XCTAssertEqual(curveBack.lineArrows, .none)
 
         // The page copied out as a new file, with a highlight PDFKit keeps: all of it
-        // there, drawn as on screen; the line still a line NoteIt edits.
+        // there, drawn as on screen; the line still a line Postilla edits.
         let highlight = PDFAnnotation(bounds: CGRect(x: 70, y: 200, width: 120, height: 14), forType: .highlight, withProperties: nil)
         highlight.color = .systemYellow
         session.step { editor.add([(page, highlight)], actionName: "Highlight") }

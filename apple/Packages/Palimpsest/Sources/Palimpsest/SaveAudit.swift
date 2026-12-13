@@ -128,7 +128,7 @@ public enum SaveAudit {
                     report(ref.number, "listed in page \(pageID.number)'s /Annots but not an annotation")
                     continue
                 }
-                // (/P is optional (12.5.2); an update's new annotations have it, as NoteIt
+                // (/P is optional (12.5.2); an update's new annotations have it, as Postilla
                 // writes them, but files written whole may well not.)
                 checkAnnotation(a, subtype: subtype, number: ref.number, page: pageID,
                                 isNew: previous != nil && !previousNumbers.contains(ref.number),

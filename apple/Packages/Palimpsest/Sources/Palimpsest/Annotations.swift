@@ -170,7 +170,7 @@ public struct AnnotationFlags: OptionSet, Hashable {
     public static let lockedContents = AnnotationFlags(rawValue: 512)
 }
 
-// MARK: Builders for the types NoteIt writes (12.5.6)
+// MARK: Builders for the types Postilla writes (12.5.6)
 
 extension Annotation {
     /// A text annotation (sticky note, 12.5.6.4).

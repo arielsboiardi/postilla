@@ -1052,7 +1052,7 @@ final class EditorState: ObservableObject {
         guard let annotation = textEditingAnnotation else { return }
         annotation.contents = text
         annotation.fitText()
-        // Its drawing is the new text's (and NoteIt's, see TextBoxDrawing).
+        // Its drawing is the new text's (and Postilla's, see TextBoxDrawing).
         annotation.refreshAppearance()
         annotation.markEdited()
         if let page = annotation.page { pdfView?.annotationsChanged(on: page) }

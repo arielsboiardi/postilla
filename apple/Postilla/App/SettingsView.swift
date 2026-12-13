@@ -40,7 +40,7 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Toggle("Edit annotations without PDFKit (trial)", isOn: $palimpsestAreas)
                         .disabled(!savesUpdates)
-                    Text("Areas, drawings and lines are changed and saved by NoteIt's own PDF code, and PDFKit only shows them. "
+                    Text("Areas, drawings and lines are changed and saved by Postilla's own PDF code, and PDFKit only shows them. "
                          + "For files opened after you turn it on.")
                         .font(.callout)
                         .foregroundStyle(.secondary)

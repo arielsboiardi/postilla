@@ -4,7 +4,7 @@ import PDFKit
 import XCTest
 
 /// Saves as incremental updates (`FileBridge`): the file's bytes are kept and the changes
-/// added at its end, for every edit NoteIt makes. Documents are opened as the app opens
+/// added at its end, for every edit Postilla makes. Documents are opened as the app opens
 /// them (`EditorState`, then drawn), edited through `EditorState`, and saved as
 /// `OpenDocument` saves. The saves go to `apple/TestData/Output`.
 final class IncrementalSaveTests: XCTestCase {
@@ -24,7 +24,7 @@ final class IncrementalSaveTests: XCTestCase {
             original = data
             pdf = try XCTUnwrap(PDFDocument(data: data))
             editor = EditorState(document: pdf)
-            bridge = try FileBridge(data: data, document: pdf, options: .noteIt)
+            bridge = try FileBridge(data: data, document: pdf, options: .postilla)
             draw()
         }
 
@@ -287,7 +287,7 @@ final class IncrementalSaveTests: XCTestCase {
     /// Links aren't taken for edits when pages move and their actions are read: PDFKit
     /// gives a link to a named destination (/A /GoTo /D with a name, as LaTeX writes) a
     /// page reference as /Dest and in /A, which a link may not have both of (12.5.6.5).
-    /// NoteIt never edits links, so they stay as the file has them.
+    /// Postilla never edits links, so they stay as the file has them.
     func testLinksStayAsTheFileHasThemWhenPagesMove() throws {
         // Palimpsest's fixture: links with /A /GoTo to a name.
         let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -370,7 +370,7 @@ final class IncrementalSaveTests: XCTestCase {
         data.insert(contentsOf: Data("   ".utf8), at: header + 1)
         let pdf = try XCTUnwrap(PDFDocument(data: data))
         _ = EditorState(document: pdf)
-        XCTAssertThrowsError(try FileBridge(data: data, document: pdf, options: .noteIt)) { error in
+        XCTAssertThrowsError(try FileBridge(data: data, document: pdf, options: .postilla)) { error in
             XCTAssertEqual((error as? LocalizedError)?.errorDescription, "the file is damaged")
         }
     }
@@ -391,7 +391,7 @@ final class IncrementalSaveTests: XCTestCase {
 
         let pdf = try XCTUnwrap(PDFDocument(data: data))
         _ = EditorState(document: pdf)
-        XCTAssertThrowsError(try FileBridge(data: data, document: pdf, options: .noteIt))
+        XCTAssertThrowsError(try FileBridge(data: data, document: pdf, options: .postilla))
         // So OpenDocument saves PDFKit's copy.
         XCTAssertNotNil(ReplaceLinks.standardData(of: pdf))
     }

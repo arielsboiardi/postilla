@@ -6,7 +6,7 @@ import XCTest
 @testable import Palimpsest
 
 /// A document opened in PDFKit, with each PDFKit page and annotation matched to its object
-/// (as NoteIt's FileBridge does), edited, and saved through `adoptEdits`.
+/// (as Postilla's FileBridge does), edited, and saved through `adoptEdits`.
 private final class Opened {
     let data: Data
     let pdf: PDFDocument
@@ -193,7 +193,7 @@ final class EditedCopyTests: XCTestCase {
                 XCTAssertNotNil(states?[try XCTUnwrap(w.name("AS"))], "widget \(number) has no drawing for its state")
             }
         } catch PalimpsestError.refused {
-            // PDFKit named a state the buttons have no drawing for: NoteIt saves the old way.
+            // PDFKit named a state the buttons have no drawing for: Postilla saves the old way.
         }
     }
 

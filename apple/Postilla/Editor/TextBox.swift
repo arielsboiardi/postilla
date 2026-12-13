@@ -456,7 +456,7 @@ extension PDFAnnotationKey {
 
 /// Draws a text box PDFKit would draw itself (one made here, or whose saved drawing was
 /// dropped when it changed): PDFKit draws those upright on screen whatever their page's
-/// turn, and saves that drawing; NoteIt's are turned as they were made (`textBoxTurns`)
+/// turn, and saves that drawing; Postilla's are turned as they were made (`textBoxTurns`)
 /// and turn with their page. Laid out as `TextBoxLayout` measures them, in their colours.
 /// One read from a file, unchanged, is drawn by PDFKit from its saved drawing (which
 /// PDFKit doesn't report: its /AP reads nil).
@@ -464,14 +464,14 @@ enum TextBoxDrawing {
     private static let lock = NSLock()
     private static let drawn = NSHashTable<PDFAnnotation>.weakObjects()
 
-    /// Whether NoteIt draws `annotation`.
+    /// Whether Postilla draws `annotation`.
     static func draws(_ annotation: PDFAnnotation) -> Bool {
         lock.lock()
         defer { lock.unlock() }
         return drawn.contains(annotation)
     }
 
-    /// NoteIt draws `annotation` from now on.
+    /// Postilla draws `annotation` from now on.
     static func take(_ annotation: PDFAnnotation) {
         lock.lock()
         drawn.add(annotation)

@@ -1,6 +1,6 @@
 # Palimpsest: design
 
-Palimpsest is NoteIt's own library for changing PDF files. It writes every change as an
+Palimpsest is Postilla's own library for changing PDF files. It writes every change as an
 **incremental update** (ISO 32000-2, 7.5.6): the file's original bytes stay as they are,
 and changed and new objects are appended after them, with a new cross-reference section
 and a trailer whose /Prev points to the one before. A palimpsest is a page written over
@@ -13,11 +13,11 @@ The Mac app saves through Palimpsest, behind a setting that is on by default. En
 | Decision | Choice |
 |---|---|
 | Name | Palimpsest (Swift module `Palimpsest`) |
-| Where | A local Swift package in NoteIt at `apple/Packages/Palimpsest`, moved to its own repository later (at 1.0 at the earliest) |
-| Licence | GPLv3, like NoteIt. Contributions come under NoteIt's CLA. Each file carries an `SPDX-License-Identifier: GPL-3.0-or-later` line. |
+| Where | A local Swift package in Postilla at `apple/Packages/Palimpsest`, moved to its own repository later (at 1.0 at the earliest) |
+| Licence | GPLv3, like Postilla. Contributions come under Postilla's CLA. Each file carries an `SPDX-License-Identifier: GPL-3.0-or-later` line. |
 | Dependencies | Foundation, plus Apple's Compression framework for Flate. No PDFium, MuPDF or QPDF. |
 | v1 includes | reading every non-encrypted file layout, incremental writes, annotations, fill-only form fields, page edits, full rewrite |
-| v1 leaves out | encrypted files (Palimpsest refuses them, and NoteIt saves them the old way) |
+| v1 leaves out | encrypted files (Palimpsest refuses them, and Postilla saves them the old way) |
 
 ## What is built
 
@@ -26,8 +26,8 @@ test` runs 56 tests, which check every saved file with Palimpsest, mutool, Core
 Graphics and PDFKit, and compare page renders before and after. A second library in
 the package, **PalimpsestKit** (`Sources/PalimpsestKit`, about 600 lines), saves a
 PDFKit document as an update of its file (`FileBridge`, see "Saving PDFKit documents"),
-with tests of its own (`Tests/PalimpsestKitTests`); NoteIt's use of it is tested in
-`apple/NoteItTests/IncrementalSaveTests.swift`.
+with tests of its own (`Tests/PalimpsestKitTests`); Postilla's use of it is tested in
+`apple/PostillaTests/IncrementalSaveTests.swift`.
 
 | File | What it does |
 |---|---|
@@ -51,7 +51,7 @@ Where the code differs from the draft above:
   `Annotation.id` is optional, and nil for an annotation that hasn't been added. The
   modification date is set with `setModified(_:)`.
 - `movePages(at:to:)` takes the destination as an index among the pages that *aren't*
-  moved, as NoteIt's page sidebar does. `setPageOrder(_:)` takes a whole new order.
+  moved, as Postilla's page sidebar does. `setPageOrder(_:)` takes a whole new order.
 - Every page edit rebuilds the tree as one flat root node, including inserting pages.
 - `danglingDestinations()` lists outline items only, not named destinations.
 - `Document.changePermission` gives the lowest /DocMDP permission of the signatures.
@@ -63,12 +63,12 @@ Where the code differs from the draft above:
 ## Why
 
 PDFKit (macOS 27.2) rewrites the whole file when it saves, and damages what it doesn't
-model. NoteIt has about 1,600 lines that repair PDFKit's output after the fact:
+model. Postilla has about 1,600 lines that repair PDFKit's output after the fact:
 link destinations (`LinkTargets`), Replace marks' /IRT, /RT and /NM (`ReplaceLinks`), and
 checkbox and radio button appearance dictionaries (`ButtonAppearances`, PR #25). Each
-one is a patch on bytes that should never have been changed. If NoteIt writes only the
+one is a patch on bytes that should never have been changed. If Postilla writes only the
 objects it changed, every object it didn't touch stays exactly as its author wrote it.
-That includes objects NoteIt doesn't understand.
+That includes objects Postilla doesn't understand.
 
 Incremental updates also keep **digital signatures valid** (12.8): the signed byte range
 is never rewritten. A file with a signature that doesn't forbid changes (see /DocMDP
@@ -88,7 +88,7 @@ In v1:
 - **Document layer**:
   - the page tree, with inherited attributes;
   - annotations: add, change, delete, and reply links (/IRT, /RT, /Popup);
-  - appearance streams imported from a one-page PDF (NoteIt's drawing);
+  - appearance streams imported from a one-page PDF (Postilla's drawing);
   - AcroForm fields, fill-only: text, checkbox, radio and choice values, /AS, and the
     field tree;
   - page edits: rotate, delete, reorder, and insert pages copied from another PDF.
@@ -98,7 +98,7 @@ In v1:
 Not goals (v1 or later):
 
 - **Drawing or rendering.** Palimpsest never draws. PDFKit keeps displaying pages, and
-  the app draws appearances with Core Graphics (see "How NoteIt uses it").
+  the app draws appearances with Core Graphics (see "How Postilla uses it").
 - **Content stream editing.** Page content is copied byte for byte. It is never parsed,
   except to say which resources a Form XObject uses.
 - **Creating form fields or signatures.** Forms are fill-only. Visible signatures stay
@@ -110,7 +110,7 @@ Not goals (v1 or later):
 v1 limits:
 
 - **Encrypted files** (a trailer with /Encrypt) open read-only. Palimpsest throws
-  `PalimpsestError.encrypted` from any write, and NoteIt saves them through PDFKit with
+  `PalimpsestError.encrypted` from any write, and Postilla saves them through PDFKit with
   its present repairs. Adding encryption (RC4 and AES, security handlers R2–R6, empty
   user password) is milestone 8.
 - **Free object numbers** are never reused: new objects are numbered from the trailer's
@@ -127,7 +127,7 @@ v1 limits:
 ## Layers
 
 ```
- NoteIt (PDFKit display, bookkeeping, Core Graphics appearances)
+ Postilla (PDFKit display, bookkeeping, Core Graphics appearances)
    │
    ▼
  Document layer   Document, Page, Annotation, FormField, PageImporter, Appearance
@@ -175,7 +175,7 @@ public struct PDFStream: Hashable, Sendable {
 }
 ```
 
-- A **lexer** works on raw bytes (`Data`), not on Latin-1 strings. NoteIt's present code
+- A **lexer** works on raw bytes (`Data`), not on Latin-1 strings. Postilla's present code
   uses `String(…, encoding: .isoLatin1)` and regular expressions, which break on binary
   stream data.
 - The **parser** follows 7.3 exactly. That covers nested string parentheses and escapes,
@@ -263,7 +263,7 @@ Rules the writer follows:
   both strings are created.
 - **/Info**: `/ModDate` is only changed if the app asks
   (`document.setModificationDate(_:)`), which also updates the XMP `xmp:ModifyDate` if
-  there is a /Metadata stream. NoteIt asks for it on every save.
+  there is a /Metadata stream. Postilla asks for it on every save.
 - **A repaired file** (`wasRepaired`) gets no update: `incrementalUpdate()` and
   `savedData()` throw `PalimpsestError.damaged`. Other readers may read a damaged file
   otherwise than the repair scan did (an older revision of an object, say), and a
@@ -272,7 +272,7 @@ Rules the writer follows:
   it decides to, as MuPDF and PdfCraft do.
 - **Checking.** Before `savedData()` returns, it parses the result again from its own
   `startxref`. It checks that every changed object reads back equal and that the page
-  count hasn't changed, and otherwise it throws. NoteIt never writes a file that fails
+  count hasn't changed, and otherwise it throws. Postilla never writes a file that fails
   this check.
 
 **The full rewrite** starts at the trailer's /Root and /Info, follows every reference,
@@ -324,13 +324,13 @@ Notes on the annotation helpers:
 
 - `addAnnotation` writes the new annotation object and a new version of the page, or of
   its /Annots array if /Annots is an indirect array. It sets /P on the annotation, and
-  /NM if the dictionary has none (a UUID), because /NM is how replies and NoteIt's
+  /NM if the dictionary has none (a UUID), because /NM is how replies and Postilla's
   bookkeeping find an annotation again.
 - `removeAnnotation` takes the annotation out of /Annots and frees it. With
   `.withPopup` it removes the annotation's /Popup the same way. Replies (/IRT) are left
   alone unless `.withReplies` is passed. Palimpsest refuses to remove a widget, because
   forms are fill-only.
-- `Annotation` builders for the subtypes NoteIt writes: Text, FreeText, Highlight,
+- `Annotation` builders for the subtypes Postilla writes: Text, FreeText, Highlight,
   Underline, StrikeOut, Squiggly, Caret, Ink, Square, Stamp, Popup. Each one fills in
   the keys 12.5.6 requires. Any other subtype can be written as a plain dictionary.
 
@@ -434,7 +434,7 @@ How the page edits work:
 `signatures` lists each /Sig field's name, whether its /ByteRange covers the file as it
 was when signed, and any /DocMDP or /FieldMDP permissions: /P 1 means no changes, 2
 means form filling and signing, and 3 also allows annotations. Palimpsest doesn't check
-signatures cryptographically and doesn't stop a write. NoteIt uses `signatures` to
+signatures cryptographically and doesn't stop a write. Postilla uses `signatures` to
 decide whether a save may happen without asking. For example, adding an annotation to
 a file with /DocMDP /P 2 is a change the signer didn't allow, so the app should warn.
 
@@ -514,11 +514,11 @@ PDFKit can save this way. What an app does:
   undo step (applying it on undo puts back the annotation's version and /M);
 - save with `save(_:)`, write what it returns, and call `didSave(_:document:)`.
 
-`FileBridge.Options` holds what an app adds: how PDFKit's copy is written (NoteIt runs
+`FileBridge.Options` holds what an app adds: how PDFKit's copy is written (Postilla runs
 its repairs for links, Replace marks and buttons, `ReplaceLinks.standardData`), how a
 file read back is prepared (as the app prepares one it opens), and which changes PDFKit
-makes on its own aren't edits (for NoteIt, the /A and /Dest PDFKit changes when a
-link's action is read). NoteIt's are `FileBridge.Options.noteIt`.
+makes on its own aren't edits (for Postilla, the /A and /Dest PDFKit changes when a
+link's action is read). Postilla's are `FileBridge.Options.postilla`.
 
 **Opening a file.** The bridge matches each PDFKit page to its page object (by index;
 media box and rotation must agree) and each annotation to its object: PDFKit lists a
@@ -575,7 +575,7 @@ value and state are), and the check catches it.
 
 **Falling back.** Whenever an update can't be made (Palimpsest refuses, or the read-back
 differs), `save` returns PDFKit's copy, saying why (`Saved.whyWhole`), and the app
-decides. NoteIt never writes it over a signed file (whose signatures an update keeps
+decides. Postilla never writes it over a signed file (whose signatures an update keeps
 valid for what they sign, and a new file removes): it says so and offers Save a Copy.
 Other files are written whole, and a bar says why the first time. Settings ▸ "Add
 changes to the end of the file" turns the bridge off.
@@ -587,9 +587,9 @@ saves add to it.
 
 `FileBridge` still lets PDFKit decide what an annotation is: an edit is whatever PDFKit's
 copy says, and every macOS release that changes how PDFKit reads or writes annotations
-(as 27 did for links) reaches the files NoteIt saves. The aim is that PDFKit only shows
+(as 27 did for links) reaches the files Postilla saves. The aim is that PDFKit only shows
 pages and lets the user select text; Palimpsest holds the file, every edit changes its
-objects, and Palimpsest draws the appearances of what NoteIt makes, as MuPDF and
+objects, and Palimpsest draws the appearances of what Postilla makes, as MuPDF and
 PdfCraft do.
 
 **How it works** (built for squares and circles, `EditableFile`):
@@ -621,18 +621,18 @@ stand-ins drew (fewer than 0.1% of pixels differ); undoing before a save writes 
 after a save writes the removal; 400 squares on a page draw in 3.5 ms with stand-ins and
 3.2 ms when PDFKit draws them from the file.
 
-**In NoteIt**, behind Settings ▸ "Edit annotations without PDFKit (trial)", off by
+**In Postilla**, behind Settings ▸ "Edit annotations without PDFKit (trial)", off by
 default (`StoreEdits.swift`, `StoreEditsTests`), for areas, drawings and lines:
 
 - A file opened with it on is read by `EditableFile`; its squares, circles, ink and
-  lines are stand-ins (a NoteIt line is a Line when straight, Ink when curved, and
+  lines are stand-ins (a Postilla line is a Line when straight, Ink when curved, and
   turns from one to the other in place). A `FileBridge` built on the store (`store:`) takes every other edit from
   PDFKit as before, leaves the stand-ins to the store, and builds its update on the
   store's document, so one save writes both.
-- NoteIt's editing code is unchanged: it sets a stand-in's PDFKit properties as for any
+- Postilla's editing code is unchanged: it sets a stand-in's PDFKit properties as for any
   annotation (colour, fill, opacity, outline, dashes, bounds, strokes, a line's ends).
-  At the end of each edit, `StoreKeys` writes them as the annotation's keys (NoteIt's
-  own /NoteIt… keys copied as they are), its appearance is drawn, and the change is the
+  At the end of each edit, `StoreKeys` writes them as the annotation's keys (Postilla's
+  own /Postilla… keys, and /Postilla… ones from before the rename taken as those), its appearance is drawn, and the change is the
   undo step. Areas are drawn by Palimpsest; drawings and lines by PDFKit as a brush
   (`StoreAnnotation.pdfKitPicture`, imported with `Appearance.importing`). A drag moves the stand-in's
   bounds live; the drawing follows when the drag ends. New areas and deleted ones are
@@ -672,10 +672,10 @@ saved last in /Annots), popups of owned annotations, live previews of style slid
    edits of the document, and PDFKit's pages are moved to match, as now. Untitled and
    extracted documents become `Document()` with imported pages (`importPages`), so they
    keep their annotations' objects.
-2. *Annotations NoteIt makes*: squares and circles (done, behind the trial setting),
+2. *Annotations Postilla makes*: squares and circles (done, behind the trial setting),
    ink and lines (done, drawn by the brush), then highlights, underlines, strikeouts,
    carets, notes (the icon), text boxes, stamps. For each type:
-   - *Keys*: a translator writes the type's keys from the properties NoteIt's editing
+   - *Keys*: a translator writes the type's keys from the properties Postilla's editing
      code sets on its stand-in, as `AreaKeys` does for areas. This is what keeps PDFKit's
      writer out of the file, and is the work per type.
    - *Drawing*: at first PDFKit's, as a brush: the stand-in draws itself as PDFKit would
@@ -692,10 +692,10 @@ saved last in /Annots), popups of owned annotations, live previews of style slid
    the field's /DA font.
 4. *Annotations from other apps*: owned as they are; an edit of one draws its appearance
    again only when Palimpsest can draw that type, and otherwise keeps it.
-5. *Undo*: NoteIt's undo steps hold `Document.Change`s instead of `AnnotationSnapshot`s
+5. *Undo*: Postilla's undo steps hold `Document.Change`s instead of `AnnotationSnapshot`s
    (done for areas).
 6. When every type is owned: `FileBridge`, `ReplaceLinks`, `ButtonAppearances` and the
-   link repairs leave NoteIt; PalimpsestKit keeps `FileBridge` for other PDFKit apps.
+   link repairs leave Postilla; PalimpsestKit keeps `FileBridge` for other PDFKit apps.
 
 ## ISO 32000-2 sections
 
@@ -756,7 +756,7 @@ Fixtures:
 | `signed.pdf` | A /Sig field with /ByteRange and /DocMDP /P 2 (a dummy signature: only structure is checked) |
 | `broken-offsets.pdf`, `broken-no-xref.pdf`, `broken-truncated.pdf` | Wrong offsets, no table, cut off in the middle of an object |
 | `encrypted.pdf` | AES-256 with an empty user password (`mutool clean -E aes-256`): must be refused for writing |
-| `coregraphics.pdf`, `pdfkit-saved.pdf` | Made by Core Graphics and by PDFKit, as NoteIt meets them in real use |
+| `coregraphics.pdf`, `pdfkit-saved.pdf` | Made by Core Graphics and by PDFKit, as Postilla meets them in real use |
 
 Checks for every write test:
 
@@ -772,9 +772,9 @@ Checks for every write test:
    reads /IRT as a reference to the caret.
 5. **Pages look the same**: every page is rendered before and after, and they must match
    except where an annotation was added. This reuses `PDFComparison.swift` from
-   NoteItTests.
+   PostillaTests.
 6. **Signatures**: in `signed.pdf`, the bytes /ByteRange covers are the same in the output.
-7. **The rules every save must keep** (`SaveAudit`, which debug builds of NoteIt also run
+7. **The rules every save must keep** (`SaveAudit`, which debug builds of Postilla also run
    on every save, logging what it finds as faults): nothing written that nothing uses,
    nothing written again as it was, no stream written twice or that the file already
    has; annotations as the standard has them (/DA a string, no link with both /A and
@@ -789,15 +789,15 @@ Other tests:
   or hang (each case has a time limit); errors are fine.
 - **Repeated saves**: ten saves in a row, each adding one annotation and removing
   another. The file must still check out, and its /Prev chain must have 10 more links.
-- **Workflows** (`NoteItTests/SaveWorkflowTests`): files other programs made (pdfLaTeX's
+- **Workflows** (`PostillaTests/SaveWorkflowTests`): files other programs made (pdfLaTeX's
   slides, XeLaTeX's article, PDFKit's saves) worked on as people do, with and without the
   trial setting: every tool, links used, pages turned, moved, added and deleted, edits
   undone across saves, pages made into a file. Every save is checked as above, and every
   page must look on file as it did on screen. **Random edits** (`RandomEditsTests`): the
   same, in sequences drawn from fixed seeds. **PDFKit's quirks** (`PDFKitQuirksTests`):
-  what PDFKit does that NoteIt works around, checked as it does it now, so that a macOS
+  what PDFKit does that Postilla works around, checked as it does it now, so that a macOS
   that changes it is noticed.
-- **NoteIt integration tests** in NoteItTests: open a fixture, edit through
+- **Postilla integration tests** in PostillaTests: open a fixture, edit through
   `EditorState`, save through the bridge, and check the result as above. Do the same
   for Replace marks, links, checkboxes and radio buttons, which are the three PDFKit
   bugs. Each of those must now come out right without any repair code.
@@ -812,15 +812,15 @@ Each milestone is one PR to `main`, from its own branch.
 | 1 | Object model, lexer, parser, serializer, Flate | Round-trip and edge-case tests pass |
 | 2 | Reader: classic, stream and hybrid sections, object streams, /Prev chain, repair scan | Every fixture's objects read; fuzz test passes |
 | 3 | Incremental writer (both section kinds, free entries, /ID, repaired files), check after writing | Checks 1–4 on every fixture for set, add and free |
-| 4 | Document layer: pages, inheritance, annotations, appearance import | The sticky note and delete examples work, and NoteIt's annotation types round-trip |
+| 4 | Document layer: pages, inheritance, annotations, appearance import | The sticky note and delete examples work, and Postilla's annotation types round-trip |
 | 5 | Forms: field tree, `setValue`, widget appearances, signatures info | The form example works; checkboxes and radio buttons keep their /AP /N |
 | 6 | Page edits: rotate, remove, move, import (with fields and links) | Page tests on `inherited.pdf` and `form.pdf` |
-| 7 | Full rewrite, then NoteIt's `FileBridge` behind a setting, PDFKit fallback, integration tests, README parity row | NoteIt saves through Palimpsest by default for unencrypted files (built; README row pending) |
+| 7 | Full rewrite, then Postilla's `FileBridge` behind a setting, PDFKit fallback, integration tests, README parity row | Postilla saves through Palimpsest by default for unencrypted files (built; README row pending) |
 | 8 | Encryption (RC4, AES-128 and AES-256, R2–R6, empty user password), then remove the repair code | Encrypted fixtures save incrementally |
 
 Size estimate: about 4,000–5,000 lines for the library (the reader and writer about
 1,800, the document layer about 1,700, page import and rewrite about 800), plus as many
-again in tests. NoteIt's bridge would be about 600 lines.
+again in tests. Postilla's bridge would be about 600 lines.
 
 ## Open points for review
 

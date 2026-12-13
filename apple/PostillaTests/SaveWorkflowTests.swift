@@ -60,17 +60,17 @@ final class SaveWorkflowTests: XCTestCase {
             original = data
             last = original
             if trial {
-                let store = try EditableFile.noteIt(data: original)
+                let store = try EditableFile.postilla(data: original)
                 self.store = store
                 pdf = store.pdf
                 editor = EditorState(document: pdf)
                 editor.store = store
-                bridge = try FileBridge(data: original, document: pdf, options: .noteIt, store: store)
+                bridge = try FileBridge(data: original, document: pdf, options: .postilla, store: store)
             } else {
                 store = nil
                 pdf = try XCTUnwrap(PDFDocument(data: original))
                 editor = EditorState(document: pdf)
-                bridge = try FileBridge(data: original, document: pdf, options: .noteIt)
+                bridge = try FileBridge(data: original, document: pdf, options: .postilla)
             }
             // As the document sets it.
             editor.writePages = { [bridge, pdf] indices in try bridge.pdfData(ofPages: indices, of: pdf) }
@@ -117,7 +117,7 @@ final class SaveWorkflowTests: XCTestCase {
 
     /// Every page of `saved`, drawn by PDFKit, looks as on `screen`: where they differ,
     /// both pictures are written to the Output folder. Left out: links (PDFKit gives them
-    /// a drawing in memory once used, and NoteIt keeps them as the file has them), and
+    /// a drawing in memory once used, and Postilla keeps them as the file has them), and
     /// slight differences: PDFKit draws soft shadows (Beamer's) a little
     /// differently once a page has been shown, and an edge drawn from a saved drawing a
     /// little otherwise than the annotation drew it.

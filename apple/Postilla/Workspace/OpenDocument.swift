@@ -100,8 +100,8 @@ final class OpenDocument: ObservableObject, Identifiable {
         var storeBridge: FileBridge?
         if ReadingSettings.palimpsestAreas {
             do {
-                let file = try EditableFile.noteIt(data: data)
-                storeBridge = try FileBridge(data: data, document: file.pdf, options: .noteIt, store: file)
+                let file = try EditableFile.postilla(data: data)
+                storeBridge = try FileBridge(data: data, document: file.pdf, options: .postilla, store: file)
                 store = file
             } catch {
                 FileBridge.log.notice("Areas are PDFKit's in this file: \(error.localizedDescription, privacy: .public)")
@@ -125,7 +125,7 @@ final class OpenDocument: ObservableObject, Identifiable {
             return try bridge.pdfData(ofPages: indices, of: self.editor.document)
         }
         do {
-            bridge = try storeBridge ?? FileBridge(data: data, document: pdf, options: .noteIt)
+            bridge = try storeBridge ?? FileBridge(data: data, document: pdf, options: .postilla)
         } catch {
             bridgeProblem = error.localizedDescription
             FileBridge.log.notice("\(url.lastPathComponent, privacy: .private) will be saved whole: \(error.localizedDescription, privacy: .public)")
@@ -378,7 +378,7 @@ final class OpenDocument: ObservableObject, Identifiable {
     private func fileData() -> FileBridge.Saved? {
         guard ReadingSettings.savesUpdates, url != nil, let bridge else {
             guard let copy = ReplaceLinks.standardData(of: editor.document) else { return nil }
-            // A file NoteIt couldn't add to says why.
+            // A file Postilla couldn't add to says why.
             let why = ReadingSettings.savesUpdates && url != nil ? bridgeProblem ?? "the file couldn't be matched" : nil
             return FileBridge.Saved(data: copy, incremental: false, whyWhole: why)
         }
@@ -399,7 +399,7 @@ final class OpenDocument: ObservableObject, Identifiable {
             if let bridge {
                 try bridge.didSave(data, document: editor.document)
             } else {
-                bridge = try FileBridge(data: data, document: editor.document, options: .noteIt)
+                bridge = try FileBridge(data: data, document: editor.document, options: .postilla)
             }
             bridgeProblem = nil
         } catch {
