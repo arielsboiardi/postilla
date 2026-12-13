@@ -345,7 +345,7 @@ struct WindowConfigurator: NSViewRepresentable {
             if inFullScreen {
                 if window.toolbar != nil { window.toolbar = nil }
             } else if window.toolbar == nil {
-                window.toolbar = NSToolbar(identifier: "NoteItMainWindow")
+                window.toolbar = NSToolbar(identifier: "PostillaMainWindow")
             }
             if window.titlebarSeparatorStyle != .none { window.titlebarSeparatorStyle = .none }
             if window.toolbarStyle != .unified { window.toolbarStyle = .unified }

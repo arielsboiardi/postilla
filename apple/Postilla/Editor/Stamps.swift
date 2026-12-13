@@ -538,7 +538,7 @@ final class StampLibrary: ObservableObject {
 
     init(folder: URL? = nil) {
         let base = folder ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("NoteIt", isDirectory: true)
+            .appendingPathComponent("Postilla", isDirectory: true)
         self.folder = base
         SignatureArt.folder = base.appendingPathComponent("Stamps")
         try? FileManager.default.createDirectory(at: base.appendingPathComponent("Stamps"), withIntermediateDirectories: true)

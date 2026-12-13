@@ -126,7 +126,7 @@ exactly this.
 ### Flatpak (Linux)
 
 ```bash
-flatpak-builder --user --install --force-clean build-flatpak desktop/flatpak/io.github.arielsboiardi.NoteIt.yml
+flatpak-builder --user --install --force-clean build-flatpak desktop/flatpak/io.github.arielsboiardi.Postilla.yml
 ```
 
 Needs `org.kde.Sdk//6.10` from Flathub. The manifest builds MuPDF from source and runs

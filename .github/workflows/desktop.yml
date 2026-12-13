@@ -52,7 +52,7 @@ jobs:
       - name: Build MuPDF
         uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
-          manifest-path: desktop/flatpak/io.github.arielsboiardi.NoteIt.yml
+          manifest-path: desktop/flatpak/io.github.arielsboiardi.Postilla.yml
           arch: ${{ matrix.arch }}
           stop-at-module: postilla
           upload-artifact: false
@@ -63,7 +63,7 @@ jobs:
         uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
           bundle: Postilla.flatpak
-          manifest-path: desktop/flatpak/io.github.arielsboiardi.NoteIt.yml
+          manifest-path: desktop/flatpak/io.github.arielsboiardi.Postilla.yml
           arch: ${{ matrix.arch }}
           restore-cache: false
           save-cache: false
