@@ -321,7 +321,7 @@ final class LinkTargetsTests: XCTestCase {
             /* 9 */ "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
             /* 10 */ "<< /Names [ (chapter-two) [ 4 0 R /XYZ 72 500 null ] \(marks) [ 5 0 R /XYZ 72 300 null ] ] >>",
             /* 11 */ "<< /section-three [ 5 0 R /FitH 600 ] >>",
-            /* 12 */ "<< /Title (NoteIt link tests) /Producer (NoteIt tests) >>",
+            /* 12 */ "<< /Title (Postilla link tests) /Producer (Postilla tests) >>",
             /* 13 */ link(640, " /Dest (chapter-two)" + bad(2, "/XYZ 72 500 null")),
             /* 14 */ link(600, " /Dest \(marks)" + bad(3, "/XYZ 72 300 null")),
             /* 15 */ link(560, " /Dest [ 4 0 R /XYZ 72 650 null ]" + bad(2, "/XYZ 72 650 null")),

@@ -9,8 +9,8 @@ import PDFKit
 /// annotations of a new document. So:
 ///
 /// - On open, `linkPairs(in:)` reads the links with Core Graphics' parser and marks each
-///   pair in memory: the caret with `/NoteItCaret` and the strikeout with
-///   `/NoteItReplacedBy`, both holding the caret's /NM, which is kept unique in the
+///   pair in memory: the caret with `/PostillaCaret` and the strikeout with
+///   `/PostillaReplacedBy`, both holding the caret's /NM, which is kept unique in the
 ///   document (`renameCarets` does so for pages copied in).
 /// - On save, `standardize(_:)` edits PDFKit's output: each marked strikeout gets
 ///   `/IRT <caret> R`, `/RT /Group` and `/IT /StrikeOutTextEdit`, its caret `/IT /Replace`,
@@ -20,8 +20,8 @@ import PDFKit
 /// The markers never reach a file. Opening a document and pairing its marks isn't an
 /// edit, so a file that isn't changed isn't written.
 enum ReplaceLinks {
-    static let caretMarker = "/NoteItCaret"
-    static let strikeMarker = "/NoteItReplacedBy"
+    static let caretMarker = "/PostillaCaret"
+    static let strikeMarker = "/PostillaReplacedBy"
 
     // MARK: Open
 
@@ -40,7 +40,7 @@ enum ReplaceLinks {
             }
             for (strike, caret) in pairs {
                 guard let id = caret.annotationName else { continue }
-                strike.setValue(id, forAnnotationKey: .noteItReplacedBy)
+                strike.setValue(id, forAnnotationKey: .postillaReplacedBy)
             }
         }
     }
@@ -59,10 +59,10 @@ enum ReplaceLinks {
             for caret in page.annotations where caret.isCaret {
                 let old = caret.annotationName
                 let strikes = page.annotations.filter {
-                    $0.subtypeName == "StrikeOut" && old != nil && ($0.value(forAnnotationKey: .noteItReplacedBy) as? String) == old
+                    $0.subtypeName == "StrikeOut" && old != nil && ($0.value(forAnnotationKey: .postillaReplacedBy) as? String) == old
                 }
                 let new = name(caret, avoiding: &names)
-                strikes.forEach { $0.setValue(new, forAnnotationKey: .noteItReplacedBy) }
+                strikes.forEach { $0.setValue(new, forAnnotationKey: .postillaReplacedBy) }
             }
         }
     }
@@ -75,7 +75,7 @@ enum ReplaceLinks {
         if names.contains(id) { id = UUID().uuidString }
         names.insert(id)
         caret.setValue(id, forAnnotationKey: .annotationName)
-        caret.setValue(id, forAnnotationKey: .noteItCaret)
+        caret.setValue(id, forAnnotationKey: .postillaCaret)
         return id
     }
 
@@ -316,7 +316,7 @@ enum ReplaceLinks {
 
 extension PDFAnnotationKey {
     /// On a caret, in memory only: its /NM (see `ReplaceLinks`).
-    static let noteItCaret = PDFAnnotationKey(rawValue: ReplaceLinks.caretMarker)
+    static let postillaCaret = PDFAnnotationKey(rawValue: ReplaceLinks.caretMarker)
 }
 
 /// A file's one classic cross-reference table (as PDFKit writes it): where each object

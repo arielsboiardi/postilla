@@ -174,7 +174,7 @@ enum AnnotationFactory {
     /// Two points make it straight, and then it's a standard PDF Line annotation (its ends
     /// in /L, its arrows in /LE), so other apps treat it as the line it is and can edit
     /// it. More make it a curve, an Ink annotation: other readers draw its stroke (and its
-    /// arrowheads, drawn in), and NoteIt keeps the points to edit it again. The same
+    /// arrowheads, drawn in), and Postilla keeps the points to edit it again. The same
     /// annotation changes kind in place, so it stays selected and undo restores it.
     static func setSpline(_ points: [CGPoint], closed: Bool? = nil, arrows: LineArrows? = nil,
                           of annotation: PDFAnnotation) {
@@ -194,19 +194,19 @@ enum AnnotationFactory {
         setStrokes(Spline.strokes(through: points, closed: isClosed, arrows: arrows, width: annotation.lineWidth),
                    of: annotation)
         if isClosed {
-            annotation.setValue(NSNumber(value: true), forAnnotationKey: .splineClosed)
+            annotation.setStored(NSNumber(value: true), .splineClosed)
         } else {
-            annotation.removeValue(forAnnotationKey: .splineClosed)
+            annotation.setStored(nil, .splineClosed)
         }
         if arrows == .none {
-            annotation.removeValue(forAnnotationKey: .noteItLineEndings)
+            annotation.setStored(nil, .postillaLineEndings)
         } else {
             let names = [arrows.atStart, arrows.atEnd].map { $0 ? "OpenArrow" : "None" }
-            annotation.setValue(names as NSArray, forAnnotationKey: .noteItLineEndings)
+            annotation.setStored(names as NSArray, .postillaLineEndings)
         }
         let origin = annotation.bounds.origin
         let values = points.flatMap { [$0.x - origin.x, $0.y - origin.y] }
-        annotation.setValue(values.map { NSNumber(value: Double($0)) } as NSArray, forAnnotationKey: .splinePoints)
+        annotation.setStored(values.map { NSNumber(value: Double($0)) } as NSArray, .splinePoints)
     }
 
     /// Makes a Line straight from `start` to `end` (page coordinates): a PDF Line
@@ -219,8 +219,9 @@ enum AnnotationFactory {
         let keptEnd = wasLine ? annotation.endLineStyle : .none
         if !wasLine {
             for old in annotation.paths ?? [] { annotation.remove(old) }
-            for key: PDFAnnotationKey in [.inkList, .splinePoints, .splineClosed, .noteItLineEndings] {
-                annotation.removeValue(forAnnotationKey: key)
+            annotation.removeValue(forAnnotationKey: .inkList)
+            for key: PDFAnnotationKey in [.splinePoints, .splineClosed, .postillaLineEndings] {
+                annotation.setStored(nil, key)
             }
             annotation.type = "Line"
         }

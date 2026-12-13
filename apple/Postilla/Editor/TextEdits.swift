@@ -9,14 +9,14 @@ import PDFKit
 //   new text. The strikeout has /IRT (its caret), /RT /Group and /IT /StrikeOutTextEdit;
 //   the caret /IT /Replace. The two are one mark: listed, deleted and recoloured
 //   together. PDFKit can't read or write /IRT: `ReplaceLinks` does, keeping the link in
-//   memory meanwhile (the caret's /NM, in the strikeout's `/NoteItReplacedBy`).
+//   memory meanwhile (the caret's /NM, in the strikeout's `/PostillaReplacedBy`).
 //
 // PDFKit draws neither carets nor squiggly underlines; `StickyNoteDrawing` calls
 // `MarkupDrawing` for them, and PDFKit saves that drawing as their appearance.
 
 extension PDFAnnotationKey {
     /// On a Replace strikeout, in memory only: the /NM of its caret (see `ReplaceLinks`).
-    static let noteItReplacedBy = PDFAnnotationKey(rawValue: ReplaceLinks.strikeMarker)
+    static let postillaReplacedBy = PDFAnnotationKey(rawValue: ReplaceLinks.strikeMarker)
     /// The intent: /Replace on a caret, /StrikeOutTextEdit on its strikeout. (PDFKit
     /// writes a value starting with "/" as a name, and reads it back so.)
     static let intent = PDFAnnotationKey(rawValue: "/IT")
@@ -39,7 +39,7 @@ extension PDFAnnotation {
     /// For a Replace strikeout: its caret, on the same page.
     var replacingCaret: PDFAnnotation? {
         guard subtypeName == "StrikeOut",
-              let name = value(forAnnotationKey: .noteItReplacedBy) as? String else { return nil }
+              let name = value(forAnnotationKey: .postillaReplacedBy) as? String else { return nil }
         return page?.annotations.first { $0.isCaret && $0.annotationName == name }
     }
 
@@ -47,7 +47,7 @@ extension PDFAnnotation {
     var replacedText: PDFAnnotation? {
         guard isCaret, let name = annotationName else { return nil }
         return page?.annotations.first {
-            $0.subtypeName == "StrikeOut" && ($0.value(forAnnotationKey: .noteItReplacedBy) as? String) == name
+            $0.subtypeName == "StrikeOut" && ($0.value(forAnnotationKey: .postillaReplacedBy) as? String) == name
         }
     }
 
@@ -148,10 +148,10 @@ extension AnnotationFactory {
         return caretBounds(at: spot.x, line: spot.line)
     }
 
-    /// Where a caret is drawn: NoteIt's caret for the line of text it points into, its
+    /// Where a caret is drawn: Postilla's caret for the line of text it points into, its
     /// point where the caret's own is (the middle of its top). Other apps' carets come in
     /// all sizes and shapes; drawn this way they all look alike. A caret already that size
-    /// (NoteIt's) keeps its own bounds exactly, so its saved drawing is what is shown; one
+    /// (Postilla's) keeps its own bounds exactly, so its saved drawing is what is shown; one
     /// with no text near it keeps them too. Editing a caret moves it here (`EditorState.edit`).
     static func displayBounds(of caret: PDFAnnotation, on page: PDFPage) -> CGRect {
         let bounds = caret.bounds
@@ -191,7 +191,7 @@ extension AnnotationFactory {
         let name = UUID().uuidString
         annotation.setValue(name, forAnnotationKey: .annotationName)
         // PDFKit drops /NM in some documents: saving puts it back from this.
-        annotation.setValue(name, forAnnotationKey: .noteItCaret)
+        annotation.setValue(name, forAnnotationKey: .postillaCaret)
         if replace { annotation.setValue("/Replace", forAnnotationKey: .intent) }
         annotation.modificationDate = Date()
         return annotation
@@ -200,7 +200,7 @@ extension AnnotationFactory {
     /// Makes `strikeOut` the struck-out half of `caret`'s Replace mark.
     static func link(_ strikeOut: PDFAnnotation, to caret: PDFAnnotation) {
         guard let name = caret.annotationName else { return }
-        strikeOut.setValue(name, forAnnotationKey: .noteItReplacedBy)
+        strikeOut.setValue(name, forAnnotationKey: .postillaReplacedBy)
         strikeOut.setValue("/Group", forAnnotationKey: .replyType)
         strikeOut.setValue("/StrikeOutTextEdit", forAnnotationKey: .intent)
     }

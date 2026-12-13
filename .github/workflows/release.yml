@@ -52,11 +52,6 @@ jobs:
             `Postilla-…-Linux-aarch64.flatpak` for ARM ones (`uname -m` says which). Install it
             with `flatpak install --user Postilla-…-Linux-<arch>.flatpak` (it fetches the KDE
             runtime from Flathub).
-
-          **Coming from NoteIt?** Postilla is its new name, installed as a new app next to the
-          old one (delete NoteIt when you like). On Windows and Linux it brings over your settings,
-          recent files, signatures and stamps by itself; from the Linux Flatpak and on the Mac it
-          starts fresh, so make your signatures and stamps again there.
           NOTES
           gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" \
             --title "Postilla $TAG" --notes-file notes.md --generate-notes --latest

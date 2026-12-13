@@ -12,7 +12,7 @@ enum Theme {
     static let canvas = Color(nsColor: canvasColor)
     /// The canvas around the pages: macOS 27's under-page colours, kept on earlier
     /// versions too, where `underPageBackgroundColor` is a much darker grey.
-    static let canvasColor = NSColor(name: "NoteItCanvas") { appearance in
+    static let canvasColor = NSColor(name: "PostillaCanvas") { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             ? NSColor(srgbRed: 0x28 / 255, green: 0x28 / 255, blue: 0x28 / 255, alpha: 1)
             : NSColor(srgbRed: 0xF6 / 255, green: 0xF6 / 255, blue: 0xF6 / 255, alpha: 1)
@@ -20,23 +20,23 @@ enum Theme {
     static let field = Color(nsColor: .textBackgroundColor)
     /// The surface of floating controls: a near-white with a faint cool tint, so it still
     /// reads as a surface over a white page, or a grey a step lighter than the dark canvas.
-    static let island = Color(nsColor: NSColor(name: "NoteItIsland") { appearance in
+    static let island = Color(nsColor: NSColor(name: "PostillaIsland") { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             ? NSColor(white: 0.2, alpha: 1)
             : NSColor(srgbRed: 0.955, green: 0.96, blue: 0.97, alpha: 1)
     })
-    static let islandShadow = Color(nsColor: NSColor(name: "NoteItIslandShadow") { appearance in
+    static let islandShadow = Color(nsColor: NSColor(name: "PostillaIslandShadow") { appearance in
         NSColor(white: 0, alpha: appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? 0.45 : 0.16)
     })
     /// The island's hairline edge: what separates a light island from a white page.
-    static let islandEdge = Color(nsColor: NSColor(name: "NoteItIslandEdge") { appearance in
+    static let islandEdge = Color(nsColor: NSColor(name: "PostillaIslandEdge") { appearance in
         NSColor(white: appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? 1 : 0,
                 alpha: appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? 0.08 : 0.16)
     })
     static let panel = island
     /// The title bar behind the tabs: a shade darker than the canvas, which the selected
     /// tab shares.
-    static let tabStrip = Color(nsColor: NSColor(name: "NoteItTabStrip") { appearance in
+    static let tabStrip = Color(nsColor: NSColor(name: "PostillaTabStrip") { appearance in
         var color = NSColor.gray
         appearance.performAsCurrentDrawingAppearance {
             let canvas = canvasColor.usingColorSpace(.sRGB) ?? .gray

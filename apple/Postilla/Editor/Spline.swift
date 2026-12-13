@@ -172,17 +172,17 @@ enum Spline {
 extension PDFAnnotationKey {
     /// The points a Line is drawn through: x y pairs relative to the bounds' origin
     /// (like the ink path), so moving the annotation moves them too.
-    static let splinePoints = PDFAnnotationKey(rawValue: "/NoteItSpline")
+    static let splinePoints = PDFAnnotationKey(rawValue: "/PostillaSpline")
     /// Present (true) on a closed Line: the curve runs back to its first point.
-    static let splineClosed = PDFAnnotationKey(rawValue: "/NoteItSplineClosed")
+    static let splineClosed = PDFAnnotationKey(rawValue: "/PostillaSplineClosed")
     /// Opacity, which PDFKit can't keep: see `PDFAnnotation.opacity`.
-    static let noteItOpacity = PDFAnnotationKey(rawValue: "/NoteItOpacity")
-    static let noteItFillOpacity = PDFAnnotationKey(rawValue: "/NoteItFillOpacity")
+    static let postillaOpacity = PDFAnnotationKey(rawValue: "/PostillaOpacity")
+    static let postillaFillOpacity = PDFAnnotationKey(rawValue: "/PostillaFillOpacity")
     /// An area drawn without an outline (PDFKit can't save a line width of 0).
-    static let noteItNoOutline = PDFAnnotationKey(rawValue: "/NoteItNoOutline")
+    static let postillaNoOutline = PDFAnnotationKey(rawValue: "/PostillaNoOutline")
     /// A curved Line's arrowheads, as a Line's /LE: [/OpenArrow /None] and so on. They're
     /// drawn into its ink; this key lets the app redraw them when the curve changes.
-    static let noteItLineEndings = PDFAnnotationKey(rawValue: "/NoteItLineEndings")
+    static let postillaLineEndings = PDFAnnotationKey(rawValue: "/PostillaLineEndings")
     /// A straight Line's two ends and their line endings (PDFKit's startPoint and so on
     /// are /L and /LE).
     static let lineEndings = PDFAnnotationKey(rawValue: "/LE")
@@ -191,11 +191,36 @@ extension PDFAnnotationKey {
 }
 
 extension PDFAnnotation {
+    // The app was called NoteIt, and files saved before the rename have its keys
+    // (/NoteItSpline and so on). Its keys are read under either name and written under the
+    // new one, which takes the old one's place. Only for the first releases after the
+    // rename: then these read and write the keys directly.
+
+    /// The value of one of the app's keys.
+    func storedValue(_ key: PDFAnnotationKey) -> Any? {
+        value(forAnnotationKey: key) ?? value(forAnnotationKey: key.noteItName)
+    }
+
+    /// Sets one of the app's keys, or removes it (nil).
+    func setStored(_ value: Any?, _ key: PDFAnnotationKey) {
+        if let value { setValue(value, forAnnotationKey: key) } else { removeValue(forAnnotationKey: key) }
+        if self.value(forAnnotationKey: key.noteItName) != nil { removeValue(forAnnotationKey: key.noteItName) }
+    }
+}
+
+extension PDFAnnotationKey {
+    /// The key as NoteIt wrote it.
+    fileprivate var noteItName: PDFAnnotationKey {
+        PDFAnnotationKey(rawValue: "/NoteIt" + rawValue.dropFirst("/Postilla".count))
+    }
+}
+
+extension PDFAnnotation {
     /// For a Line drawn with the Pen: the points it passes through, in page coordinates.
     /// A straight Line (two points) is a standard PDF Line annotation, and so is any line
-    /// another app drew: its two ends. A curve is an Ink annotation with NoteIt's points;
+    /// another app drew: its two ends. A curve is an Ink annotation with Postilla's points;
     /// if another app has changed the drawing since, they follow it (see
-    /// `Spline.points(_:closed:following:)`), so editing in NoteIt carries on from the
+    /// `Spline.points(_:closed:following:)`), so editing in Postilla carries on from the
     /// shape as it is in the file rather than snapping back.
     var splinePoints: [CGPoint]? {
         if subtypeName == "Line" {
@@ -204,7 +229,7 @@ extension PDFAnnotation {
                     CGPoint(x: origin.x + endPoint.x, y: origin.y + endPoint.y)]
         }
         guard subtypeName == "Ink",
-              let values = value(forAnnotationKey: .splinePoints) as? [Any] else { return nil }
+              let values = storedValue(.splinePoints) as? [Any] else { return nil }
         let numbers = values.compactMap { ($0 as? NSNumber).map { CGFloat($0.doubleValue) } }
         guard numbers.count >= 4, numbers.count.isMultiple(of: 2) else { return nil }
         let points = stride(from: 0, to: numbers.count, by: 2).map {
@@ -238,17 +263,17 @@ extension PDFAnnotation {
 
     /// Whether a Line closes back on its first point.
     var splineIsClosed: Bool {
-        subtypeName == "Ink" && ((value(forAnnotationKey: .splineClosed) as? NSNumber)?.boolValue ?? false)
+        subtypeName == "Ink" && ((storedValue(.splineClosed) as? NSNumber)?.boolValue ?? false)
     }
 
     /// A Line's arrowheads: a straight Line's line endings (any of PDF's, from another app,
-    /// counts as one), a curve's from NoteIt's key.
+    /// counts as one), a curve's from Postilla's key.
     var lineArrows: LineArrows {
         if subtypeName == "Line" {
             return LineArrows(start: startLineStyle != .none, end: endLineStyle != .none)
         }
         guard isSpline, !splineIsClosed,
-              let names = value(forAnnotationKey: .noteItLineEndings) as? [Any], names.count == 2 else { return .none }
+              let names = storedValue(.postillaLineEndings) as? [Any], names.count == 2 else { return .none }
         let isArrow = { (name: Any) in
             let text = "\(name)"
             return !text.isEmpty && text != "None" && text != "/None"

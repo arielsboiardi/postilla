@@ -3,7 +3,7 @@
 Documents the Apple app's tests read (`apple/PostillaTests`), and for Export Annotations the
 Windows and Linux app's too (`desktop/tests/tst_export.cpp`): both apps are checked
 against the same files and the same expected Markdown. The tests made them, not taken
-from anyone's files, and saved them as NoteIt saves (standard annotations; a Replace is a
+from anyone's files, and saved them as Postilla saves (standard annotations; a Replace is a
 StrikeOut linked to its Caret by /IRT), so any reader can open them: Preview, Acrobat,
 `mutool show`, the Windows and Linux app.
 

@@ -269,7 +269,7 @@ final class EditorState: ObservableObject {
         // Buttons' drawings for each state, before PDFKit draws any anew (see
         // `ButtonAppearances`).
         ButtonAppearances.noteSources(on: pages)
-        // Opacity, fills and missing outlines, as stored in NoteIt's keys (PDFKit doesn't
+        // Opacity, fills and missing outlines, as stored in the app's keys (PDFKit doesn't
         // read them back on its own).
         for index in 0..<document.pageCount {
             for annotation in document.page(at: index)?.annotations ?? [] where annotation.isUserAnnotation {

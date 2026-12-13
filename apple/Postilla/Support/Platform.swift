@@ -172,11 +172,11 @@ extension PDFAnnotation {
     //
     // While a document is open, opacity is the alpha of `color` (an area's outline) and an
     // area's fill opacity the alpha of `interiorColor`: PDFKit draws and saves those. It can't keep them when the
-    // file is read again (nor write /CA), so they're also stored in NoteIt's keys, which
+    // file is read again (nor write /CA), so they're also stored in Postilla's keys, which
     // the Windows and Linux app reads and writes too, and put back when a document opens.
 
     /// The annotation's (an area's outline), 0–1.
-    var opacity: CGFloat { storedNumber(.noteItOpacity) ?? 1 }
+    var opacity: CGFloat { storedNumber(.postillaOpacity) ?? 1 }
     var isFilled: Bool { isArea && interiorColor != nil }
     /// A filled area's fill colour, opaque (its opacity is `fillOpacity`).
     var fillColor: PlatformColor? { isFilled ? interiorColor?.withAlphaComponent(1) : nil }
@@ -194,16 +194,16 @@ extension PDFAnnotation {
         return (0..<3).allSatisfy { abs(ca[$0] - cb[$0]) < 0.004 }
     }
     /// An area fill's own, 0–1. A fill made elsewhere is opaque.
-    var fillOpacity: CGFloat { storedNumber(.noteItFillOpacity) ?? 1 }
+    var fillOpacity: CGFloat { storedNumber(.postillaFillOpacity) ?? 1 }
     /// An area without an outline is filled only, with a line width of 0.
     var hasOutline: Bool {
         guard isArea else { return true }
-        let marked = (value(forAnnotationKey: .noteItNoOutline) as? NSNumber)?.boolValue ?? false
+        let marked = (storedValue(.postillaNoOutline) as? NSNumber)?.boolValue ?? false
         return !(marked || (isFilled && lineWidth == 0))
     }
 
     private func storedNumber(_ key: PDFAnnotationKey) -> CGFloat? {
-        (value(forAnnotationKey: key) as? NSNumber).map { min(max(CGFloat($0.doubleValue), 0), 1) }
+        (storedValue(key) as? NSNumber).map { min(max(CGFloat($0.doubleValue), 0), 1) }
     }
 
     /// The colours' alpha, the fill's colour and a missing outline, from the stored values:
@@ -247,9 +247,9 @@ extension PDFAnnotation {
 
     func setOpacity(_ value: CGFloat) {
         if value >= 0.999 {
-            removeValue(forAnnotationKey: .noteItOpacity)
+            setStored(nil, .postillaOpacity)
         } else {
-            setValue(NSNumber(value: Double(max(value, 0))), forAnnotationKey: .noteItOpacity)
+            setStored(NSNumber(value: Double(max(value, 0))), .postillaOpacity)
         }
         applyStoredStyle()
     }
@@ -260,10 +260,10 @@ extension PDFAnnotation {
         guard isArea, filled || hasOutline else { return }
         if filled {
             interiorColor = (fillColor ?? self.fillColor ?? color).withAlphaComponent(1)
-            setValue(NSNumber(value: Double(min(max(fillOpacity, 0), 1))), forAnnotationKey: .noteItFillOpacity)
+            setStored(NSNumber(value: Double(min(max(fillOpacity, 0), 1))), .postillaFillOpacity)
         } else {
             interiorColor = nil
-            removeValue(forAnnotationKey: .noteItFillOpacity)
+            setStored(nil, .postillaFillOpacity)
         }
         applyStoredStyle()
     }
@@ -273,11 +273,11 @@ extension PDFAnnotation {
     func setOutline(_ outlined: Bool, width: CGFloat, dash: LineDash = .solid) {
         guard isArea, outlined || isFilled else { return }
         if outlined {
-            removeValue(forAnnotationKey: .noteItNoOutline)
+            setStored(nil, .postillaNoOutline)
             changeLineWidth(width, dash: dash)
         } else {
             let box = areaBox
-            setValue(NSNumber(value: true), forAnnotationKey: .noteItNoOutline)
+            setStored(NSNumber(value: true), .postillaNoOutline)
             border = Self.noOutline
             bounds = box
         }
@@ -287,22 +287,22 @@ extension PDFAnnotation {
     func restoreStyle(opacity: CGFloat, filled: Bool, fillOpacity: CGFloat, outlined: Bool,
                       fillColor: PlatformColor? = nil) {
         if opacity >= 0.999 {
-            removeValue(forAnnotationKey: .noteItOpacity)
+            setStored(nil, .postillaOpacity)
         } else {
-            setValue(NSNumber(value: Double(opacity)), forAnnotationKey: .noteItOpacity)
+            setStored(NSNumber(value: Double(opacity)), .postillaOpacity)
         }
         guard isArea else { return }
         if filled {
             interiorColor = (fillColor ?? interiorColor ?? color).withAlphaComponent(1)
-            setValue(NSNumber(value: Double(fillOpacity)), forAnnotationKey: .noteItFillOpacity)
+            setStored(NSNumber(value: Double(fillOpacity)), .postillaFillOpacity)
         } else {
             interiorColor = nil
-            removeValue(forAnnotationKey: .noteItFillOpacity)
+            setStored(nil, .postillaFillOpacity)
         }
         if outlined {
-            removeValue(forAnnotationKey: .noteItNoOutline)
+            setStored(nil, .postillaNoOutline)
         } else {
-            setValue(NSNumber(value: true), forAnnotationKey: .noteItNoOutline)
+            setStored(NSNumber(value: true), .postillaNoOutline)
         }
     }
 

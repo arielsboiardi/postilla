@@ -31,7 +31,7 @@ extension PDFAnnotation {
     var isRadioButton: Bool { isWidget && widgetFieldType == .button && widgetControlType == .radioButtonControl }
     /// An empty signature field: a click on it places a signature there.
     var isSignatureField: Bool { isWidget && widgetFieldType == .signature && !isReadOnly }
-    /// A signature field with a signature placed over it (NoteIt signs a field by placing
+    /// A signature field with a signature placed over it (Postilla signs a field by placing
     /// a visible signature centred on it).
     var isSignedField: Bool {
         guard isSignatureField, let page else { return false }

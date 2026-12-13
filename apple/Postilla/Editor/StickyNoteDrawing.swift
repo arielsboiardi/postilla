@@ -12,7 +12,7 @@ import ObjectiveC
 ///
 /// Squiggly underlines and carets, which PDFKit doesn't draw at all, are drawn here too
 /// (`MarkupDrawing`); PDFKit saves that drawing as their appearance, so other readers
-/// show them as NoteIt does.
+/// show them as Postilla does.
 ///
 /// Form fields are drawn as on paper (`PageAppearanceFilters.paper`), and a signature
 /// field with a signature on it not at all: the signature takes its place.

@@ -183,7 +183,7 @@ public:
         QList<QPointF> linePoints;
         bool lineClosed = false;       ///< a Line that loops back to its first point
         /// An open Line's arrowheads: a straight Line's line endings (/LE), a curve's drawn
-        /// into its ink and kept in /NoteItLineEndings.
+        /// into its ink and kept in /PostillaLineEndings.
         bool startArrow = false;
         bool endArrow = false;
         QColor color;
@@ -200,7 +200,7 @@ public:
         bool growsWithText = false;
         QDateTime modified;
         bool hidden = false;           ///< left out of the page's drawing
-        /// A stamp's /NoteItStamp: "Signature", "Text", "Image" or a standard stamp's
+        /// A stamp's /PostillaStamp: "Signature", "Text", "Image" or a standard stamp's
         /// name (see "Stamps" in MuDocument.cpp); empty for stamps from other apps.
         QString stampKind;
         /// The other half of a Replace Text mark (its strikeout, or its caret), 0: none.
@@ -214,7 +214,7 @@ public:
     /// and an image, in that order under one another.
     struct StampDrawing
     {
-        QString kind;          ///< written as /NoteItStamp
+        QString kind;          ///< written as /PostillaStamp
         QString standardName;  ///< a standard stamp's /Name, e.g. "Approved"
         QSizeF size;
         QPainterPath fill;

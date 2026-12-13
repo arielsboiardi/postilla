@@ -29,7 +29,7 @@ const QString kAppleLines = QStringLiteral(POSTILLA_TEST_DATA "/apple-lines.pdf"
 // (100, 192) to (300, 152) with an arrow at its end, and a curve through (100, 392),
 // (200, 492), (300, 412) with arrows at both (an Ink annotation, the heads drawn in).
 const QString kAppleArrows = QStringLiteral(POSTILLA_TEST_DATA "/apple-arrows.pdf");
-// As the Apple app saves opacity (PDFKit keeps it only in the drawing, so NoteIt's keys
+// As the Apple app saves opacity (PDFKit keeps it only in the drawing, so Postilla's keys
 // carry it): an area filled red from (100, 128) to (300, 168), at 60% with its fill at
 // 50% of that, a highlight at 40% from (100, 240) to (300, 260), and an area filled blue
 // at 50% with no outline from (100, 300) to (300, 340).
@@ -105,12 +105,12 @@ StoredLine storedLine(const QString &path)
                 continue;
             pdf_obj *obj = pdf_annot_obj(ctx, a);
             result.rect = pdf_dict_get_rect(ctx, obj, PDF_NAME(Rect));
-            pdf_obj *array = pdf_dict_gets(ctx, obj, "NoteItSpline");
+            pdf_obj *array = pdf_dict_gets(ctx, obj, "PostillaSpline");
             count = std::min(pdf_array_len(ctx, array), int(values.size()));
             for (int i = 0; i < count; ++i)
                 values[std::size_t(i)] = pdf_array_get_real(ctx, array, i);
-            result.closed = pdf_to_bool(ctx, pdf_dict_gets(ctx, obj, "NoteItSplineClosed"));
-            result.absoluteLeft = pdf_dict_gets(ctx, obj, "NoteItSplineAbsolute") != nullptr;
+            result.closed = pdf_to_bool(ctx, pdf_dict_gets(ctx, obj, "PostillaSplineClosed"));
+            result.absoluteLeft = pdf_dict_gets(ctx, obj, "PostillaSplineAbsolute") != nullptr;
             break;
         }
     }
@@ -230,7 +230,7 @@ StoredReplace storedReplace(const QString &path)
                 result.irt = pdf_to_num(ctx, pdf_dict_get(ctx, obj, PDF_NAME(IRT)));
                 fz_strlcpy(rt, pdf_to_name(ctx, pdf_dict_get(ctx, obj, PDF_NAME(RT))), sizeof rt);
                 fz_strlcpy(strikeIntent, pdf_to_name(ctx, pdf_dict_get(ctx, obj, PDF_NAME(IT))), sizeof strikeIntent);
-                fz_strlcpy(replacedBy, pdf_to_text_string(ctx, pdf_dict_gets(ctx, obj, "NoteItReplacedBy")),
+                fz_strlcpy(replacedBy, pdf_to_text_string(ctx, pdf_dict_gets(ctx, obj, "PostillaReplacedBy")),
                            sizeof replacedBy);
             } else if (pdf_annot_type(ctx, a) == PDF_ANNOT_CARET) {
                 result.caret = pdf_to_num(ctx, obj);
@@ -650,7 +650,7 @@ void AnnotationsTest::readsReplaceFromOtherApps()
 
 void AnnotationsTest::othersCaretsTakeOurSize()
 {
-    // NoteIt's own caret, and one as another app makes it: far bigger than its line, its
+    // Postilla's own caret, and one as another app makes it: far bigger than its line, its
     // point at the same place.
     const qreal x = kLine1.center().x();
     QRectF own;
@@ -698,14 +698,14 @@ void AnnotationsTest::othersCaretsTakeOurSize()
     QList<MuDocument::Annotation> list = doc->annotations(0);
     QCOMPARE(list.size(), 2);
     QVERIFY(list[1].rect.height() > 20);
-    // Editing the page saves each caret as it's drawn: the other app's at NoteIt's size,
-    // where its point was; NoteIt's own exactly as it was.
+    // Editing the page saves each caret as it's drawn: the other app's at Postilla's size,
+    // where its point was; Postilla's own exactly as it was.
     QVERIFY(doc->setAnnotationContents(0, list[1].id, QStringLiteral("insert")));
     list = doc->annotations(0);
     const QRectF other = list[1].rect;
     QVERIFY2(qAbs(list[0].rect.left() - own.left()) < 0.01 && qAbs(list[0].rect.top() - own.top()) < 0.01
                  && qAbs(list[0].rect.width() - own.width()) < 0.01 && qAbs(list[0].rect.height() - own.height()) < 0.01,
-             "NoteIt's caret keeps its rect");
+             "Postilla's caret keeps its rect");
     QVERIFY(qAbs(other.width() / other.height() - 1.1) < 0.01);
     QVERIFY(qAbs(other.center().x() - own.center().x()) < 0.01);
     QVERIFY(qAbs(other.height() - own.height()) <= own.height() * 0.25);
@@ -1088,7 +1088,7 @@ void AnnotationsTest::linesHaveArrows()
     // Drawn at the curve's (and PDFKit's) size, not MuPDF's three times bigger: at 6 pt the
     // end's wings reach back 18 pt, to x = 282, and 9 pt to each side.
     const QByteArray drawn = storedAppearance(m_path, id);
-    QVERIFY2(drawn.startsWith("%NoteIt line arrows\n"), drawn.constData());
+    QVERIFY2(drawn.startsWith("%Postilla line arrows\n"), drawn.constData());
     QVERIFY2(drawn.contains("\n282 ") && drawn.contains(" 300 "), drawn.constData());
 
     // Only a solid line has arrows: dashed, it loses them, in one step that undo takes back.

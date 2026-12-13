@@ -492,7 +492,7 @@ enum AnnotationExport {
 
     // MARK: Text
 
-    private static let strikeKey = NSAttributedString.Key("NoteItStrike")
+    private static let strikeKey = NSAttributedString.Key("PostillaStrike")
 
     /// What a margin note says: its kind, then the edit or the note.
     static func attributedNote(for entry: Entry) -> NSAttributedString {

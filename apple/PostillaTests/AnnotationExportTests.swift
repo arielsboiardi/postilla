@@ -222,7 +222,7 @@ final class AnnotationExportTests: XCTestCase {
             // committed) and a fixed date.
             for index in 0..<document.pageCount {
                 for annotation in document.page(at: index)?.annotations ?? [] {
-                    annotation.userName = "NoteIt tests"
+                    annotation.userName = "Postilla tests"
                     annotation.modificationDate = Date(timeIntervalSince1970: 1_796_000_000)
                 }
             }

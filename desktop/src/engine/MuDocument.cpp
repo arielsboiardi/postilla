@@ -400,10 +400,10 @@ namespace {
 
 // ---- Carets as drawn ----------------------------------------------------------------
 //
-// Other apps' carets come in all sizes and shapes. Every caret is drawn as NoteIt's: the
+// Other apps' carets come in all sizes and shapes. Every caret is drawn as Postilla's: the
 // size of the line of text it points into, its point where the caret's own is (the middle
 // of its top), as the Apple app does (AnnotationFactory.displayBounds). A caret already
-// that size (NoteIt's) keeps its own rect; so does one with no text near it. Only the
+// that size (Postilla's) keeps its own rect; so does one with no text near it. Only the
 // drawing changes: the file keeps the caret until it, or its page, is edited.
 
 /// The text of a page's own contents (not its annotations), or nullptr. The caller drops it.
@@ -472,7 +472,7 @@ fz_rect caretDisplayRect(fz_context *, fz_stext_page *text, fz_rect rect)
     return rect;
 }
 
-/// Draws caret `annot` as NoteIt's, in `rect` (page space): a filled ^ with a notch below
+/// Draws caret `annot` as Postilla's, in `rect` (page space): a filled ^ with a notch below
 /// its point, 1.1 times as wide as tall, at the top of `rect`.
 void drawCaret(fz_context *ctx, fz_device *device, pdf_annot *annot, fz_rect rect)
 {
@@ -1381,19 +1381,57 @@ pdf_annot *createCaret(fz_context *ctx, pdf_page *page, fz_rect rect, const char
     return annot;
 }
 
+// The app was called NoteIt, and files saved before the rename have its keys
+// (/NoteItOpacity and so on) and marks (%NoteIt caret). The app's keys are read under
+// either name and written under the new one, which takes the old one's place; its marks
+// are known by either. Only for the first releases after the rename: then these go, and
+// the keys are read and written directly.
+
+/// `key` (one of the app's, "Postilla…") as NoteIt wrote it.
+QByteArray noteItName(const char *key)
+{
+    return QByteArray(key).replace("Postilla", "NoteIt");
+}
+
+pdf_obj *storedGets(fz_context *ctx, pdf_obj *obj, const char *key)
+{
+    pdf_obj *value = pdf_dict_gets(ctx, obj, key);
+    return value ? value : pdf_dict_gets(ctx, obj, noteItName(key).constData());
+}
+
+void storedDels(fz_context *ctx, pdf_obj *obj, const char *key)
+{
+    pdf_dict_dels(ctx, obj, key);
+    pdf_dict_dels(ctx, obj, noteItName(key).constData());
+}
+
+void storedPuts(fz_context *ctx, pdf_obj *obj, const char *key, pdf_obj *value)
+{
+    pdf_dict_dels(ctx, obj, noteItName(key).constData());
+    pdf_dict_puts(ctx, obj, key, value);
+}
+
+void storedPutsDrop(fz_context *ctx, pdf_obj *obj, const char *key, pdf_obj *value)
+{
+    pdf_dict_dels(ctx, obj, noteItName(key).constData());
+    pdf_dict_puts_drop(ctx, obj, key, value);
+}
+
 // ---- Opacity and fills ------------------------------------------------------------
 //
 // An annotation's opacity is the standard /CA. The Apple app (PDFKit) can't keep /CA, so
-// both apps also write it as /NoteItOpacity, and read that when /CA is missing. An area's
+// both apps also write it as /PostillaOpacity, and read that when /CA is missing. An area's
 // fill is /IC, in the area's colour; PDF has no key for how see-through a fill is, so
-// that goes in /NoteItFillOpacity (the fill's own; the opacity is the outline's). Readers draw both from the
+// that goes in /PostillaFillOpacity (the fill's own; the opacity is the outline's). Readers draw both from the
 // appearance stream, which carries the two alphas.
 
-constexpr char kOpacity[] = "NoteItOpacity";
-constexpr char kFillOpacity[] = "NoteItFillOpacity";
+constexpr char kOpacity[] = "PostillaOpacity";
+constexpr char kFillOpacity[] = "PostillaFillOpacity";
 // An area drawn without an outline (filled only) has a line width of 0. PDFKit can't
-// write that, so both apps also mark it with /NoteItNoOutline.
-constexpr char kNoOutline[] = "NoteItNoOutline";
+// write that, so both apps also mark it with /PostillaNoOutline.
+constexpr char kNoOutline[] = "PostillaNoOutline";
+// What a stamp is: "Signature", "Text", "Image" or a standard stamp's name (see Stamps).
+constexpr char kStamp[] = "PostillaStamp";
 
 float clampUnit(float value)
 {
@@ -1405,7 +1443,7 @@ float opacityOf(fz_context *ctx, pdf_annot *annot)
     pdf_obj *obj = pdf_annot_obj(ctx, annot);
     pdf_obj *value = pdf_dict_get(ctx, obj, PDF_NAME(CA));
     if (!pdf_is_number(ctx, value))
-        value = pdf_dict_gets(ctx, obj, kOpacity);
+        value = storedGets(ctx, obj, kOpacity);
     return pdf_is_number(ctx, value) ? clampUnit(pdf_to_real(ctx, value)) : 1.f;
 }
 
@@ -1415,14 +1453,14 @@ void putOpacity(fz_context *ctx, pdf_annot *annot, float opacity)
     pdf_set_annot_opacity(ctx, annot, opacity);
     pdf_obj *obj = pdf_annot_obj(ctx, annot);
     if (opacity < 1)
-        pdf_dict_puts_drop(ctx, obj, kOpacity, pdf_new_real(ctx, opacity));
+        storedPutsDrop(ctx, obj, kOpacity, pdf_new_real(ctx, opacity));
     else
-        pdf_dict_dels(ctx, obj, kOpacity);
+        storedDels(ctx, obj, kOpacity);
 }
 
 bool marksNoOutline(fz_context *ctx, pdf_annot *annot)
 {
-    pdf_obj *value = pdf_dict_gets(ctx, pdf_annot_obj(ctx, annot), kNoOutline);
+    pdf_obj *value = storedGets(ctx, pdf_annot_obj(ctx, annot), kNoOutline);
     return pdf_to_bool(ctx, value) || pdf_to_int(ctx, value) != 0;
 }
 
@@ -1480,18 +1518,18 @@ void putLineWidth(fz_context *ctx, pdf_annot *annot, float width)
     if (width > 0 && dash != LineDash::Solid)
         putDash(ctx, annot, dash);
     if (pdf_annot_type(ctx, annot) == PDF_ANNOT_SQUARE && width <= 0)
-        pdf_dict_puts(ctx, pdf_annot_obj(ctx, annot), kNoOutline, PDF_TRUE);
+        storedPuts(ctx, pdf_annot_obj(ctx, annot), kNoOutline, PDF_TRUE);
     else
-        pdf_dict_dels(ctx, pdf_annot_obj(ctx, annot), kNoOutline);
+        storedDels(ctx, pdf_annot_obj(ctx, annot), kNoOutline);
 }
 
-/// An annotation saved by the Apple app keeps its opacity only as /NoteItOpacity, and an
-/// area without an outline only as /NoteItNoOutline: give it /CA and a line width of 0
+/// An annotation saved by the Apple app keeps its opacity only as /PostillaOpacity, and an
+/// area without an outline only as /PostillaNoOutline: give it /CA and a line width of 0
 /// too before MuPDF redraws it, or it would come out opaque, or outlined.
 void adoptStoredStyle(fz_context *ctx, pdf_annot *annot)
 {
     pdf_obj *obj = pdf_annot_obj(ctx, annot);
-    if (!pdf_dict_get(ctx, obj, PDF_NAME(CA)) && pdf_is_number(ctx, pdf_dict_gets(ctx, obj, kOpacity)))
+    if (!pdf_dict_get(ctx, obj, PDF_NAME(CA)) && pdf_is_number(ctx, storedGets(ctx, obj, kOpacity)))
         pdf_set_annot_opacity(ctx, annot, opacityOf(ctx, annot));
     if (pdf_annot_type(ctx, annot) == PDF_ANNOT_SQUARE && marksNoOutline(ctx, annot)
         && pdf_annot_border_width(ctx, annot) > 0)
@@ -1503,10 +1541,10 @@ bool isFilled(fz_context *ctx, pdf_annot *annot)
     return pdf_array_len(ctx, pdf_dict_get(ctx, pdf_annot_obj(ctx, annot), PDF_NAME(IC))) > 0;
 }
 
-/// A fill from another app, with no /NoteItFillOpacity, is opaque.
+/// A fill from another app, with no /PostillaFillOpacity, is opaque.
 float fillOpacityOf(fz_context *ctx, pdf_annot *annot)
 {
-    pdf_obj *value = pdf_dict_gets(ctx, pdf_annot_obj(ctx, annot), kFillOpacity);
+    pdf_obj *value = storedGets(ctx, pdf_annot_obj(ctx, annot), kFillOpacity);
     return pdf_is_number(ctx, value) ? clampUnit(pdf_to_real(ctx, value)) : 1.f;
 }
 
@@ -1524,10 +1562,10 @@ void putFill(fz_context *ctx, pdf_annot *annot, bool filled, float fillOpacity, 
             pdf_annot_color(ctx, annot, &n, c);
             pdf_set_annot_interior_color(ctx, annot, n, c);
         }
-        pdf_dict_puts_drop(ctx, obj, kFillOpacity, pdf_new_real(ctx, clampUnit(fillOpacity)));
+        storedPutsDrop(ctx, obj, kFillOpacity, pdf_new_real(ctx, clampUnit(fillOpacity)));
     } else {
         pdf_dict_del(ctx, obj, PDF_NAME(IC));
-        pdf_dict_dels(ctx, obj, kFillOpacity);
+        storedDels(ctx, obj, kFillOpacity);
     }
     pdf_dirty_annot(ctx, annot);
 }
@@ -1554,7 +1592,9 @@ bool appearanceStartsWith(fz_context *ctx, pdf_obj *obj, const char *mark)
     unsigned char *data = nullptr;
     const size_t length = fz_buffer_storage(ctx, existing, &data);
     const size_t size = strlen(mark);
-    const bool ours = length >= size && memcmp(data, mark, size) == 0;
+    const QByteArray old = noteItName(mark);
+    const bool ours = (length >= size && memcmp(data, mark, size) == 0)
+        || (length >= size_t(old.size()) && memcmp(data, old.constData(), old.size()) == 0);
     fz_drop_buffer(ctx, existing);
     return ours;
 }
@@ -1692,13 +1732,13 @@ void fixAreaAppearance(fz_context *ctx, pdf_annot *annot)
 
 /// A filled area: MuPDF draws the fill with the outline's opacity, so it's drawn here,
 /// the fill at its own opacity. Only areas filled here or in the Apple app (with
-/// /NoteItFillOpacity): other apps' filled squares keep their own drawing.
-constexpr char kFilledAreaMark[] = "%NoteIt filled area\n";
+/// /PostillaFillOpacity): other apps' filled squares keep their own drawing.
+constexpr char kFilledAreaMark[] = "%Postilla filled area\n";
 
 void fixAreaFill(fz_context *ctx, pdf_document *pdf, pdf_annot *annot)
 {
     pdf_obj *obj = pdf_annot_obj(ctx, annot);
-    if (!isFilled(ctx, annot) || !pdf_dict_gets(ctx, obj, kFillOpacity)
+    if (!isFilled(ctx, annot) || !storedGets(ctx, obj, kFillOpacity)
         || appearanceStartsWith(ctx, obj, kFilledAreaMark))
         return;
     const float opacity = opacityOf(ctx, annot);
@@ -1751,9 +1791,9 @@ void fixAreaFill(fz_context *ctx, pdf_document *pdf, pdf_annot *annot)
 // PostItIcon in the Apple app (MuPDF's own "Note" icon is a dark box of lines). Drawn in
 // a 20-point square that readers fit to the note's /Rect.
 
-constexpr char kNoteIconMark[] = "%NoteIt note icon\n";
+constexpr char kNoteIconMark[] = "%Postilla note icon\n";
 
-constexpr const char *kListSelectionMark = "% NoteIt: chosen rows\n";
+constexpr const char *kListSelectionMark = "% Postilla: chosen rows\n";
 
 /// Puts `bands` (fills of the chosen rows) in a list box's appearance `stream`, after its
 /// clip to inside the border and before its text, unless they're there. Whether it did.
@@ -1769,10 +1809,11 @@ bool addListBands(fz_context *ctx, pdf_document *pdf, pdf_obj *stream, const cha
         unsigned char *data = nullptr;
         const size_t length = fz_buffer_storage(ctx, old, &data);
         const char *text = reinterpret_cast<const char *>(data);
-        const size_t markLength = strlen(kListSelectionMark);
         bool marked = false;
-        for (size_t i = 0; i + markLength <= length && !marked; ++i)
-            marked = memcmp(text + i, kListSelectionMark, markLength) == 0;
+        for (const QByteArray &mark : {QByteArray(kListSelectionMark), noteItName(kListSelectionMark)}) {
+            for (size_t i = 0; i + mark.size() <= length && !marked; ++i)
+                marked = memcmp(text + i, mark.constData(), mark.size()) == 0;
+        }
         size_t at = 0;
         for (size_t i = 0; i + 4 <= length && at == 0; ++i) {
             if (memcmp(text + i, "W\nn\n", 4) == 0)
@@ -1947,7 +1988,7 @@ void fixNoteAppearance(fz_context *ctx, pdf_document *pdf, pdf_annot *annot)
 // the line). The rect it had is put back and the caret drawn in it: a filled ^ with a
 // notch below its point, as the Apple app draws it (MarkupDrawing).
 
-constexpr char kCaretMark[] = "%NoteIt caret\n";
+constexpr char kCaretMark[] = "%Postilla caret\n";
 
 /// Draws caret `annot` in `rect` (PDF space, its /Rect before MuPDF redrew it).
 void fixCaretAppearance(fz_context *ctx, pdf_document *pdf, pdf_annot *annot, fz_rect rect)
@@ -2022,21 +2063,21 @@ void addMissingResources(fz_context *ctx, pdf_page *page)
 // arrows in /LE, so other apps treat it as the line it is. A Line from another app is one
 // too. A curved Line is an Ink annotation whose stroke is its curve, finely sampled (see
 // Spline.h), so any reader draws it; its arrowheads are more strokes, drawn in, and which
-// ends have them is kept in /NoteItLineEndings, as /LE ([/OpenArrow /None] and so on). The
+// ends have them is kept in /PostillaLineEndings, as /LE ([/OpenArrow /None] and so on). The
 // same annotation turns from one into the other as points are added or taken away, so its
 // object number (its id) stays the same.
 // The points it passes through are kept as the Apple app keeps
-// them: /NoteItSpline [x y x y …] in PDF space relative to the corner of /Rect, and
-// /NoteItSplineClosed true on a closed Line. MuPDF fits /Rect to the drawing when it
-// draws it, so the points are written in PDF space with /NoteItSplineAbsolute and made
+// them: /PostillaSpline [x y x y …] in PDF space relative to the corner of /Rect, and
+// /PostillaSplineClosed true on a closed Line. MuPDF fits /Rect to the drawing when it
+// draws it, so the points are written in PDF space with /PostillaSplineAbsolute and made
 // relative to the final /Rect afterwards (fixLinePoints), in the same undo step.
 
-constexpr char kLinePoints[] = "NoteItSpline";
-constexpr char kLineClosed[] = "NoteItSplineClosed";
-constexpr char kLinePointsAbsolute[] = "NoteItSplineAbsolute";
-constexpr char kLineEndings[] = "NoteItLineEndings";
+constexpr char kLinePoints[] = "PostillaSpline";
+constexpr char kLineClosed[] = "PostillaSplineClosed";
+constexpr char kLinePointsAbsolute[] = "PostillaSplineAbsolute";
+constexpr char kLineEndings[] = "PostillaLineEndings";
 
-/// Whether an entry of /NoteItLineEndings asks for an arrowhead: any line ending but None.
+/// Whether an entry of /PostillaLineEndings asks for an arrowhead: any line ending but None.
 /// The Apple app writes them as strings, this app as names.
 bool isArrowEnding(fz_context *ctx, pdf_obj *ending)
 {
@@ -2048,7 +2089,7 @@ bool isArrowEnding(fz_context *ctx, pdf_obj *ending)
 /// the arrowheads drawn into a curve), so they're redrawn here at that size: MuPDF's
 /// drawing up to its first path (opacity, dashes, width, colour), then the line, then the
 /// heads. Only Lines whose ends are open arrows or none; other line endings keep MuPDF's.
-constexpr char kLineArrowsMark[] = "%NoteIt line arrows\n";
+constexpr char kLineArrowsMark[] = "%Postilla line arrows\n";
 
 void fixLineAppearance(fz_context *ctx, pdf_document *pdf, pdf_annot *annot)
 {
@@ -2151,7 +2192,7 @@ LineShape lineShape(const QList<QPointF> &points, bool closed, bool startArrow, 
 bool hasLinePoints(fz_context *ctx, pdf_annot *annot)
 {
     return pdf_annot_type(ctx, annot) == PDF_ANNOT_INK
-        && pdf_array_len(ctx, pdf_dict_gets(ctx, pdf_annot_obj(ctx, annot), kLinePoints)) >= 4;
+        && pdf_array_len(ctx, storedGets(ctx, pdf_annot_obj(ctx, annot), kLinePoints)) >= 4;
 }
 
 /// Writes a Line's points (`count` of them, in PDF space) and whether it's closed.
@@ -2165,17 +2206,17 @@ void putLinePoints(fz_context *ctx, pdf_annot *annot, const fz_point *points, in
             pdf_array_push_real(ctx, array, points[i].x);
             pdf_array_push_real(ctx, array, points[i].y);
         }
-        pdf_dict_puts(ctx, obj, kLinePoints, array);
+        storedPuts(ctx, obj, kLinePoints, array);
     }
     fz_always(ctx)
         pdf_drop_obj(ctx, array);
     fz_catch(ctx)
         fz_rethrow(ctx);
     if (closed && count > 2)
-        pdf_dict_puts(ctx, obj, kLineClosed, PDF_TRUE);
+        storedPuts(ctx, obj, kLineClosed, PDF_TRUE);
     else
-        pdf_dict_dels(ctx, obj, kLineClosed);
-    pdf_dict_puts(ctx, obj, kLinePointsAbsolute, PDF_TRUE);
+        storedDels(ctx, obj, kLineClosed);
+    storedPuts(ctx, obj, kLinePointsAbsolute, PDF_TRUE);
 }
 
 /// Before a change that refits /Rect (a new line width): the points to PDF space, to be
@@ -2183,32 +2224,32 @@ void putLinePoints(fz_context *ctx, pdf_annot *annot, const fz_point *points, in
 void unfixLinePoints(fz_context *ctx, pdf_annot *annot)
 {
     pdf_obj *obj = pdf_annot_obj(ctx, annot);
-    if (!hasLinePoints(ctx, annot) || pdf_dict_gets(ctx, obj, kLinePointsAbsolute))
+    if (!hasLinePoints(ctx, annot) || storedGets(ctx, obj, kLinePointsAbsolute))
         return;
     const fz_rect r = pdf_dict_get_rect(ctx, obj, PDF_NAME(Rect));
-    pdf_obj *array = pdf_dict_gets(ctx, obj, kLinePoints);
+    pdf_obj *array = storedGets(ctx, obj, kLinePoints);
     const int n = pdf_array_len(ctx, array);
     for (int i = 0; i + 1 < n; i += 2) {
         pdf_array_put_real(ctx, array, i, pdf_array_get_real(ctx, array, i) + r.x0);
         pdf_array_put_real(ctx, array, i + 1, pdf_array_get_real(ctx, array, i + 1) + r.y0);
     }
-    pdf_dict_puts(ctx, obj, kLinePointsAbsolute, PDF_TRUE);
+    storedPuts(ctx, obj, kLinePointsAbsolute, PDF_TRUE);
 }
 
 /// After MuPDF drew a Line: its points relative to /Rect, as the Apple app keeps them.
 void fixLinePoints(fz_context *ctx, pdf_annot *annot)
 {
     pdf_obj *obj = pdf_annot_obj(ctx, annot);
-    if (!pdf_dict_gets(ctx, obj, kLinePointsAbsolute))
+    if (!storedGets(ctx, obj, kLinePointsAbsolute))
         return;
     const fz_rect r = pdf_dict_get_rect(ctx, obj, PDF_NAME(Rect));
-    pdf_obj *array = pdf_dict_gets(ctx, obj, kLinePoints);
+    pdf_obj *array = storedGets(ctx, obj, kLinePoints);
     const int n = pdf_array_len(ctx, array);
     for (int i = 0; i + 1 < n; i += 2) {
         pdf_array_put_real(ctx, array, i, pdf_array_get_real(ctx, array, i) - r.x0);
         pdf_array_put_real(ctx, array, i + 1, pdf_array_get_real(ctx, array, i + 1) - r.y0);
     }
-    pdf_dict_dels(ctx, obj, kLinePointsAbsolute);
+    storedDels(ctx, obj, kLinePointsAbsolute);
 }
 
 /// Writes a Line's shape, making it a PDF Line annotation if it's straight and an Ink
@@ -2225,10 +2266,10 @@ void writeLine(fz_context *ctx, pdf_annot *annot, LineShape &shape)
             pdf_annot_line_ending_styles(ctx, annot, &keptStart, &keptEnd);
         } else {
             pdf_dict_del(ctx, obj, PDF_NAME(InkList));
-            pdf_dict_dels(ctx, obj, kLinePoints);
-            pdf_dict_dels(ctx, obj, kLineClosed);
-            pdf_dict_dels(ctx, obj, kLinePointsAbsolute);
-            pdf_dict_dels(ctx, obj, kLineEndings);
+            storedDels(ctx, obj, kLinePoints);
+            storedDels(ctx, obj, kLineClosed);
+            storedDels(ctx, obj, kLinePointsAbsolute);
+            storedDels(ctx, obj, kLineEndings);
             pdf_dict_put(ctx, obj, PDF_NAME(Subtype), PDF_NAME(Line));
         }
         pdf_set_annot_line(ctx, annot, shape.points[0], shape.points[1]);
@@ -2250,12 +2291,12 @@ void writeLine(fz_context *ctx, pdf_annot *annot, LineShape &shape)
         p = fz_transform_point(p, toPdf);
     putLinePoints(ctx, annot, shape.points.data(), int(shape.points.size()), shape.closed);
     if (shape.startArrow || shape.endArrow) {
-        pdf_dict_puts_drop(ctx, obj, kLineEndings, pdf_new_array(ctx, pdf_get_bound_document(ctx, obj), 2));
-        pdf_obj *array = pdf_dict_gets(ctx, obj, kLineEndings);
+        storedPutsDrop(ctx, obj, kLineEndings, pdf_new_array(ctx, pdf_get_bound_document(ctx, obj), 2));
+        pdf_obj *array = storedGets(ctx, obj, kLineEndings);
         pdf_array_push(ctx, array, shape.startArrow ? PDF_NAME(OpenArrow) : PDF_NAME(None));
         pdf_array_push(ctx, array, shape.endArrow ? PDF_NAME(OpenArrow) : PDF_NAME(None));
     } else {
-        pdf_dict_dels(ctx, obj, kLineEndings);
+        storedDels(ctx, obj, kLineEndings);
     }
 }
 
@@ -2263,7 +2304,7 @@ void writeLine(fz_context *ctx, pdf_annot *annot, LineShape &shape)
 //
 // A FreeText annotation (TextBox.swift in the Apple app): its font, size and colour in
 // /DA ("/Helvetica-Bold 14 Tf 0 g"), its alignment in /Q, its background in /C (none:
-// no background), no border, its text in /Contents, and /NoteItGrowsWithText true when
+// no background), no border, its text in /Contents, and /PostillaGrowsWithText true when
 // it grows with its text rather than wrapping to its width. Its size always fits its
 // text, laid out as PDFKit lays it out (see TextLayout.h).
 //
@@ -2271,7 +2312,7 @@ void writeLine(fz_context *ctx, pdf_annot *annot, LineShape &shape)
 // so a text box that changes is drawn here (TextLayout::content) instead; one that
 // doesn't, such as one from the Apple app, keeps the drawing it came with.
 
-constexpr char kGrowsWithText[] = "NoteItGrowsWithText";
+constexpr char kGrowsWithText[] = "PostillaGrowsWithText";
 
 /// What a text box's dictionary says, read with C calls only (see readTextBox()).
 struct TextBoxFields
@@ -2295,7 +2336,7 @@ void readTextBoxFields(fz_context *ctx, pdf_annot *annot, TextBoxFields *fields)
                                               &fields->colorCount, fields->color);
     fields->quadding = pdf_annot_quadding(ctx, annot);
     pdf_annot_color(ctx, annot, &fields->backgroundCount, fields->background);
-    pdf_obj *grows = pdf_dict_gets(ctx, obj, kGrowsWithText);
+    pdf_obj *grows = storedGets(ctx, obj, kGrowsWithText);
     fields->grows = pdf_to_bool(ctx, grows) || pdf_to_int(ctx, grows) != 0;
 }
 
@@ -2332,9 +2373,9 @@ void putGrowsWithText(fz_context *ctx, pdf_annot *annot, bool grows)
 {
     pdf_obj *obj = pdf_annot_obj(ctx, annot);
     if (grows)
-        pdf_dict_puts_drop(ctx, obj, kGrowsWithText, PDF_TRUE);
+        storedPutsDrop(ctx, obj, kGrowsWithText, PDF_TRUE);
     else
-        pdf_dict_dels(ctx, obj, kGrowsWithText);
+        storedDels(ctx, obj, kGrowsWithText);
 }
 
 int quaddingOf(MuDocument::TextAlign align)
@@ -2584,12 +2625,12 @@ QList<MuDocument::Annotation> MuDocument::annotations(int index) const
                     strokeCount = pdf_annot_ink_list_count(ctx, annot);
                 if (hasLinePoints(ctx, annot)) {
                     pdf_obj *obj = pdf_annot_obj(ctx, annot);
-                    lineValues = pdf_array_len(ctx, pdf_dict_gets(ctx, obj, kLinePoints));
-                    pdf_obj *closed = pdf_dict_gets(ctx, obj, kLineClosed);
+                    lineValues = pdf_array_len(ctx, storedGets(ctx, obj, kLinePoints));
+                    pdf_obj *closed = storedGets(ctx, obj, kLineClosed);
                     lineClosed = pdf_to_bool(ctx, closed) || pdf_to_int(ctx, closed) != 0;
                     pdfRect = pdf_dict_get_rect(ctx, obj, PDF_NAME(Rect));
                     ctm = pageTransform(ctx, annot);
-                    pdf_obj *endings = pdf_dict_gets(ctx, obj, kLineEndings);
+                    pdf_obj *endings = storedGets(ctx, obj, kLineEndings);
                     if (!lineClosed && pdf_array_len(ctx, endings) == 2) {
                         startArrow = isArrowEnding(ctx, pdf_array_get(ctx, endings, 0));
                         endArrow = isArrowEnding(ctx, pdf_array_get(ctx, endings, 1));
@@ -2605,7 +2646,7 @@ QList<MuDocument::Annotation> MuDocument::annotations(int index) const
                 if (type == PDF_ANNOT_FREE_TEXT)
                     readTextBoxFields(ctx, annot, &textFields);
                 if (type == PDF_ANNOT_STAMP)
-                    stampKind = pdf_to_name(ctx, pdf_dict_gets(ctx, pdf_annot_obj(ctx, annot), "NoteItStamp"));
+                    stampKind = pdf_to_name(ctx, storedGets(ctx, pdf_annot_obj(ctx, annot), kStamp));
             }
         }
         fz_catch(ctx)
@@ -2671,7 +2712,7 @@ QList<MuDocument::Annotation> MuDocument::annotations(int index) const
             std::vector<float> values(std::size_t(lineValues - lineValues % 2));
             fz_try(ctx)
             {
-                pdf_obj *array = pdf_dict_gets(ctx, pdf_annot_obj(ctx, annot), kLinePoints);
+                pdf_obj *array = storedGets(ctx, pdf_annot_obj(ctx, annot), kLinePoints);
                 for (std::size_t i = 0; i < values.size(); ++i)
                     values[i] = pdf_array_get_real(ctx, array, int(i));
             }
@@ -3368,7 +3409,7 @@ bool MuDocument::moveAnnotation(int index, int id, QPointF delta)
                 unfixLinePoints(ctx, annot);
                 const fz_matrix toPdf = fz_invert_matrix(pageTransform(ctx, annot));
                 const fz_point d = fz_transform_vector(fz_make_point(dx, dy), toPdf);
-                pdf_obj *array = pdf_dict_gets(ctx, pdf_annot_obj(ctx, annot), kLinePoints);
+                pdf_obj *array = storedGets(ctx, pdf_annot_obj(ctx, annot), kLinePoints);
                 const int n = pdf_array_len(ctx, array);
                 for (int i = 0; i + 1 < n; i += 2) {
                     pdf_array_put_real(ctx, array, i, pdf_array_get_real(ctx, array, i) + d.x);
@@ -3644,7 +3685,7 @@ bool MuDocument::toggleField(int index, int id)
 //
 // Stamps and signatures are /Stamp annotations with their own picture (/AP), as the Apple
 // app writes them: text as filled outlines (no fonts to embed), signatures as strokes or
-// outlines, images as images. /NoteItStamp says what each is. Moved or resized, a stamp
+// outlines, images as images. /PostillaStamp says what each is. Moved or resized, a stamp
 // keeps its picture, which readers scale to its rectangle (see editPage()).
 
 namespace {
@@ -3948,7 +3989,7 @@ int MuDocument::addStamp(int index, QRectF rect, const StampDrawing &drawing)
             pdf_set_annot_rect(ctx, annot, box);
             if (!standard.isEmpty())
                 pdf_set_annot_icon_name(ctx, annot, standard.constData());
-            pdf_dict_puts_drop(ctx, pdf_annot_obj(ctx, annot), "NoteItStamp", pdf_new_name(ctx, kind.constData()));
+            storedPutsDrop(ctx, pdf_annot_obj(ctx, annot), kStamp, pdf_new_name(ctx, kind.constData()));
             // MuPDF gives a new stamp a colour: kept only when it is the ink.
             if (drawing.recolourable)
                 pdf_set_annot_color(ctx, annot, 3, ink.c);

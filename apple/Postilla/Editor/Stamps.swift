@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 // outlines (no fonts to embed), signatures as strokes, images as images. Opened again,
 // PDFKit draws the saved picture, scaled to the annotation's bounds.
 //
-// The Windows and Linux app writes the same: a /Stamp with NoteIt's key /NoteItStamp
+// The Windows and Linux app writes the same: a /Stamp with Postilla's key /PostillaStamp
 // saying what it is (Signature, Text, Image or the name of a standard stamp).
 
 /// The standard stamp names of the PDF specification, as Acrobat offers them.
@@ -161,7 +161,7 @@ enum StampContent: Equatable {
     /// A tick or a cross, for a form's boxes.
     case mark(FormMark)
 
-    /// NoteIt's /NoteItStamp value.
+    /// Postilla's /PostillaStamp value.
     var kind: String {
         switch self {
         case .standard(let stamp): stamp.rawValue
@@ -487,7 +487,7 @@ final class StampAnnotation: PDFAnnotation {
         super.init(bounds: bounds, forType: .stamp, withProperties: nil)
         if let own = content.ownColor { color = ink ?? own }
         if case .standard(let stamp) = content { stampName = stamp.rawValue }
-        setValue("/" + content.kind, forAnnotationKey: .noteItStamp)
+        setStored("/" + content.kind, .postillaStamp)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -500,18 +500,18 @@ final class StampAnnotation: PDFAnnotation {
 
 extension PDFAnnotationKey {
     /// What a stamp is: Signature, Text, Image, or a standard stamp's name.
-    static let noteItStamp = PDFAnnotationKey(rawValue: "/NoteItStamp")
+    static let postillaStamp = PDFAnnotationKey(rawValue: "/PostillaStamp")
 }
 
 extension PDFAnnotation {
     var isStamp: Bool { subtypeName == "Stamp" }
 
-    /// A signature placed with NoteIt.
+    /// A signature placed with Postilla.
     var isSignature: Bool { isStamp && stampKind == "Signature" }
 
-    /// NoteIt's note of what a stamp is, if it has one.
+    /// Postilla's note of what a stamp is, if it has one.
     var stampKind: String? {
-        guard let raw = value(forAnnotationKey: .noteItStamp) as? String else { return nil }
+        guard let raw = storedValue(.postillaStamp) as? String else { return nil }
         return raw.hasPrefix("/") ? String(raw.dropFirst()) : raw
     }
 
@@ -647,7 +647,7 @@ enum StampChoice: Equatable {
     case text(TextStamp)
 }
 
-/// The Checkmark and Cross tools' marks (/NoteItStamp Check or Cross).
+/// The Checkmark and Cross tools' marks (/PostillaStamp Check or Cross).
 enum FormMark: String {
     case check = "Check", cross = "Cross"
 }

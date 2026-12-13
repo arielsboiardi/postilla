@@ -304,7 +304,7 @@ final class TextBoxLineMetrics: NSObject, NSLayoutManagerDelegate {
 extension PDFAnnotationKey {
     /// A text box that grows with its text (placed with a click) rather than wrapping
     /// to a width (dragged out, or resized).
-    static let noteItGrowsWithText = PDFAnnotationKey(rawValue: "/NoteItGrowsWithText")
+    static let postillaGrowsWithText = PDFAnnotationKey(rawValue: "/PostillaGrowsWithText")
 }
 
 extension PDFAnnotation {
@@ -322,12 +322,12 @@ extension PDFAnnotation {
     var textBoxBackground: PlatformColor? { color.alphaValue > 0.001 ? color.withAlphaComponent(1) : nil }
 
     var growsWithText: Bool {
-        get { (value(forAnnotationKey: .noteItGrowsWithText) as? NSNumber)?.boolValue ?? false }
+        get { (storedValue(.postillaGrowsWithText) as? NSNumber)?.boolValue ?? false }
         set {
             if newValue {
-                setValue(NSNumber(value: true), forAnnotationKey: .noteItGrowsWithText)
+                setStored(NSNumber(value: true), .postillaGrowsWithText)
             } else {
-                removeValue(forAnnotationKey: .noteItGrowsWithText)
+                setStored(nil, .postillaGrowsWithText)
             }
         }
     }
