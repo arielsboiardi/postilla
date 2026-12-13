@@ -1265,6 +1265,9 @@ final class AnnotatingPDFView: PDFView {
             NSCursor.closedHand.set()
             return
         }
+        // While form fields are off, PDFKit isn't given a click on one: it would fill
+        // the field in itself.
+        if editor?.formFieldsEnabled == false, widget(at: point) != nil { return }
         super.mouseDown(with: event)
     }
 

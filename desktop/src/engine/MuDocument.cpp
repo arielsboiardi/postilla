@@ -3629,6 +3629,51 @@ QList<MuDocument::Field> MuDocument::fields(int index) const
     return result;
 }
 
+bool MuDocument::hasFormFields() const
+{
+    QMutexLocker lock(&m_mutex);
+    fz_context *ctx = MuContext::forThisThread();
+    pdf_document *pdf = pdfDocument(ctx, m_doc);
+    if (!pdf || m_locked)
+        return false;
+    bool found = false;
+    fz_try(ctx)
+    {
+        const int count = pdf_count_pages(ctx, pdf);
+        for (int i = 0; i < count && !found; ++i) {
+            pdf_obj *annots = pdf_dict_get(ctx, pdf_lookup_page_obj(ctx, pdf, i), PDF_NAME(Annots));
+            for (int k = 0; k < pdf_array_len(ctx, annots) && !found; ++k) {
+                pdf_obj *annot = pdf_array_get(ctx, annots, k);
+                if (!pdf_name_eq(ctx, pdf_dict_get(ctx, annot, PDF_NAME(Subtype)), PDF_NAME(Widget)))
+                    continue;
+                // As fields() leaves them out, and as the view shows them (no read-only
+                // fields, push buttons or signed signature fields to click).
+                if (pdf_dict_get_int(ctx, annot, PDF_NAME(F)) & (PDF_ANNOT_IS_HIDDEN | PDF_ANNOT_IS_INVISIBLE))
+                    continue;
+                if (pdf_field_flags(ctx, annot) & PDF_FIELD_IS_READ_ONLY)
+                    continue;
+                switch (pdf_field_type(ctx, annot)) {
+                case PDF_WIDGET_TYPE_TEXT:
+                case PDF_WIDGET_TYPE_CHECKBOX:
+                case PDF_WIDGET_TYPE_RADIOBUTTON:
+                case PDF_WIDGET_TYPE_COMBOBOX:
+                case PDF_WIDGET_TYPE_LISTBOX:
+                    found = true;
+                    break;
+                case PDF_WIDGET_TYPE_SIGNATURE:
+                    found = !pdf_signature_is_signed(ctx, pdf, annot);
+                    break;
+                default:
+                    break;
+                }
+            }
+        }
+    }
+    fz_catch(ctx)
+        qWarning("Could not look for form fields: %s", qPrintable(caught(ctx)));
+    return found;
+}
+
 bool MuDocument::setFieldValue(int index, int id, const QString &value)
 {
     const QByteArray utf8 = value.toUtf8();

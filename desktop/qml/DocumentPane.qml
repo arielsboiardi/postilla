@@ -336,9 +336,50 @@ Item {
         onVisibleChanged: if (visible) focusField()
     }
 
+    /// The user closed the bar offering to turn form fields on (for this document, while
+    /// it's open).
+    property bool formFieldsBarDismissed: false
+
+    // A document with form fields opens with them off, as a static page (see
+    // PdfDocument.formFieldsEnabled): this offers to turn them on. Annotate ▸ Fill In Form
+    // Fields does it too. Above the bar for a file changed on disk, when both show.
+    Island {
+        id: formFieldsBar
+        objectName: "formFieldsBar"
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 20 + (changedOnDisk.visible ? changedOnDisk.height + 8 : 0)
+        padding: 10
+        visible: pane.ready && pane.document.hasFormFields && !pane.document.formFieldsEnabled
+                 && !pane.formFieldsBarDismissed
+        z: 1
+        Icon { name: "text-cursor-input"; color: Theme.accent; anchors.verticalCenter: parent.verticalCenter }
+        Text {
+            anchors.verticalCenter: parent.verticalCenter
+            rightPadding: 6
+            text: qsTr("This document has form fields.")
+            font.pixelSize: Theme.smallFontSize
+            color: Theme.text
+        }
+        ChromeButton {
+            objectName: "fillInFormFields"
+            text: qsTr("Fill In")
+            active: true
+            tip: qsTr("Turn on the form fields, to type in them, tick boxes and sign")
+            onClicked: pane.document.formFieldsEnabled = true
+        }
+        ChromeButton {
+            objectName: "notNowFormFields"
+            text: qsTr("Not Now")
+            tip: qsTr("Keep the form as a static page (Annotate ▸ Fill In Form Fields turns the fields on)")
+            onClicked: pane.formFieldsBarDismissed = true
+        }
+    }
+
     // The file changed on disk and wasn't read again on its own (automatic reloading is
     // off, or there are changes here not yet saved): read it again, or keep the version here.
     Island {
+        id: changedOnDisk
         objectName: "changedOnDisk"
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
@@ -408,6 +449,7 @@ Item {
             saveError.message = error
             saveErrorTimer.restart()
         }
+        function onSourceChanged() { pane.formFieldsBarDismissed = false }
         function onStatusChanged() {
             if (pane.document.status === PdfDocument.Ready)
                 Qt.callLater(pane.showFromLastPosition)
