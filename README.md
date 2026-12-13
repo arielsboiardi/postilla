@@ -26,8 +26,8 @@
 </p>
 
 > [!NOTE]
-> **NoteIt is now Postilla.** Same app, new name: a *postilla* is a note written in the
-> margin of a medieval book, which is what this app is for. This repository moved from
+> **NoteIt is now Postilla.** Same app, new name: a *postilla* was a note written in the
+> margin of a medieval book. Your books need not be medieval. This repository moved from
 > `arielsboiardi/noteit` to `arielsboiardi/postilla`, and the old links redirect. Files you
 > annotated with NoteIt open in Postilla just as before.
 
