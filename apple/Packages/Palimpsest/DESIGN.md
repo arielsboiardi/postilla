@@ -651,11 +651,11 @@ after a save writes the removal; 400 squares on a page draw in 3.5 ms with stand
 3.2 ms when PDFKit draws them from the file.
 
 **In Postilla**, behind Settings ▸ "Edit annotations without PDFKit (trial)", off by
-default (`StoreEdits.swift`, `StoreEditsTests`), for areas, drawings, lines, highlights and
-underlines (straight and squiggly):
+default (`StoreEdits.swift`, `StoreEditsTests`), for areas, drawings, lines, highlights,
+underlines (straight and squiggly), strikeouts and carets (Insert and Replace marks):
 
 - A file opened with it on is read by `EditableFile`; its squares, circles, ink, lines,
-  highlights and underlines are stand-ins, each where its annotation was in PDFKit's list
+  highlights, underlines, strikeouts and carets are stand-ins, each where its annotation was in PDFKit's list
   (the annotations after it are added again, PDFKit only adding at the end), so the
   order PDFKit lists, draws and saves is the file's (a Postilla line is a Line when straight, Ink when curved, and
   turns from one to the other in place). A `FileBridge` built on the store (`store:`) takes every other edit from
@@ -708,8 +708,11 @@ sliders.
 2. *Annotations Postilla makes*: squares and circles (done, behind the trial setting),
    ink and lines (done, drawn by the brush), highlights and underlines (done: their
    /QuadPoints in page space, no /BS; squiggly ones drawn by Postilla's `MarkupDrawing`,
-   which PDFKit doesn't draw), then strikeouts and carets together (a Replace mark is one
-   of each, linked by /IRT), notes (the icon), text boxes, stamps. For each type:
+   which PDFKit doesn't draw), strikeouts and carets (done: a Replace mark's strikeout
+   gets /IRT to its caret's object, /RT /Group and /IT /StrikeOutTextEdit, its caret /IT
+   /Replace and an /NM; the link Postilla keeps in memory (`ReplaceLinks`) is read from
+   /IRT onto the stand-ins and never written; carets drawn by `MarkupDrawing`), then
+   notes (the icon), text boxes, stamps. For each type:
    - *Keys*: a translator writes the type's keys from the properties Postilla's editing
      code sets on its stand-in, as `AreaKeys` does for areas. This is what keeps PDFKit's
      writer out of the file, and is the work per type.

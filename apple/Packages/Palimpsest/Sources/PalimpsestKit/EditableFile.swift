@@ -24,8 +24,9 @@ public final class EditableFile {
     /// Called with each page whose stand-ins changed, to redraw it.
     public var pageChanged: ((PDFPage) -> Void)?
     /// Gives a stand-in the properties an app reads from PDFKit annotations, beyond those
-    /// `StoreAnnotation.showProperties` gives it; called after every change to it.
-    private let mirror: ((StoreAnnotation, PDFDictionary) -> Void)?
+    /// `StoreAnnotation.showProperties` gives it; called after every change to it, with
+    /// the annotation's dictionary and the document (to follow its references).
+    private let mirror: ((StoreAnnotation, PDFDictionary, Document) -> Void)?
     /// Draws an annotation of a type PDFKit doesn't draw (in page coordinates); false for
     /// the types PDFKit draws. Used for annotations without an appearance of their own.
     private let drawsItself: ((PDFAnnotation, CGContext) -> Bool)?
@@ -41,7 +42,7 @@ public final class EditableFile {
 
     public init(data: Data, ownedTypes: Set<PDFName> = ["Square", "Circle"],
                 drawsItself: ((PDFAnnotation, CGContext) -> Bool)? = nil,
-                mirror: ((StoreAnnotation, PDFDictionary) -> Void)? = nil) throws {
+                mirror: ((StoreAnnotation, PDFDictionary, Document) -> Void)? = nil) throws {
         self.mirror = mirror
         self.drawsItself = drawsItself
         document = try Document(data: data)
@@ -211,7 +212,7 @@ public final class EditableFile {
     /// annotation without one, PDFKit makes from those properties).
     private func show(_ dictionary: PDFDictionary, on standIn: StoreAnnotation) {
         standIn.showProperties(dictionary, in: document)
-        mirror?(standIn, dictionary)
+        mirror?(standIn, dictionary, document)
         standIn.show(drawing(for: standIn.objectID, dictionary: dictionary, standIn: standIn))
     }
 

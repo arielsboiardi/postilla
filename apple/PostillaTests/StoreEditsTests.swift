@@ -370,6 +370,98 @@ final class StoreEditsTests: XCTestCase {
 
     /// A highlight another app wrote without an appearance (12.5.5 allows it) is shown,
     /// drawn from its keys, and an edit gives it one.
+    /// Replace marks (a strikeout and its caret, linked by /IRT) and Insert carets.
+    func testReplaceAndInsertMarksAreEditedAndSaved() throws {
+        let session = try Session("readme-example.pdf")
+        let editor = session.editor
+        let page = try XCTUnwrap(session.pdf.page(at: 0))
+        let document = { session.store.document }
+        func dictionary(_ a: PDFAnnotation) throws -> PDFDictionary {
+            try XCTUnwrap(document().object(try XCTUnwrap(a as? StoreAnnotation).objectID).dictionaryValue)
+        }
+        func irt(_ strike: PDFAnnotation) throws -> ObjectID? {
+            if case .reference(let id)? = try dictionary(strike)["IRT"] { return id }
+            return nil
+        }
+
+        // The file's Replace marks are stand-ins, paired as PDFKit's are.
+        let fileCarets = page.annotations.filter { $0.isReplaceCaret }
+        XCTAssertFalse(fileCarets.isEmpty)
+        for caret in fileCarets {
+            XCTAssertTrue(caret is StoreAnnotation)
+            let strike = try XCTUnwrap(caret.replacedText, "a file caret without its strikeout")
+            XCTAssertTrue(strike is StoreAnnotation)
+            XCTAssertEqual(try irt(strike), (caret as? StoreAnnotation)?.objectID)
+        }
+        let unchanged = try dictionary(fileCarets[0].replacedText!)
+
+        // A new Replace: its caret selected, its note the new text.
+        let lineY = 135.0
+        let selection = try XCTUnwrap(page.selection(from: CGPoint(x: 100, y: lineY), to: CGPoint(x: 150, y: lineY)))
+        session.step { editor.replaceText(selection) }
+        let caret = try XCTUnwrap(editor.selectedAnnotation as? StoreAnnotation)
+        XCTAssertTrue(caret.isReplaceCaret)
+        XCTAssertIdentical(editor.noteEditingAnnotation, caret)
+        session.step { editor.setNote("new words", of: caret) }
+        let strike = try XCTUnwrap(caret.replacedText as? StoreAnnotation)
+        XCTAssertEqual(try irt(strike), caret.objectID)
+        XCTAssertEqual(try dictionary(strike).name("RT"), "Group")
+        XCTAssertEqual(try dictionary(strike).name("IT"), "StrikeOutTextEdit")
+        XCTAssertEqual(try dictionary(caret).name("IT"), "Replace")
+        XCTAssertEqual(try dictionary(caret)["NM"]?.textValue, caret.annotationName)
+        XCTAssertEqual(try dictionary(caret)["Contents"]?.textValue, "new words")
+        XCTAssertNotNil(try dictionary(caret)["AP"])
+
+        // An Insert caret.
+        session.step { _ = editor.insertText(at: CGPoint(x: 200, y: lineY), on: page) }
+        let insert = try XCTUnwrap(editor.selectedAnnotation as? StoreAnnotation)
+        XCTAssertTrue(insert.isCaret && !insert.isReplaceCaret)
+        session.step { editor.setNote("inserted", of: insert) }
+        XCTAssertNil(try dictionary(insert)["IT"])
+
+        // Recoloured, both halves; the link stays.
+        session.step {
+            for member in [caret, strike] as [PDFAnnotation] { editor.edit(member, actionName: "Colour") { $0.setColor(.systemPurple) } }
+        }
+        XCTAssertEqual(try irt(strike), caret.objectID)
+        // A file mark deleted, both halves; undone, both back and paired.
+        let fileCaret = fileCarets[0]
+        session.step { editor.delete(fileCaret) }
+        XCTAssertFalse(page.annotations.contains { $0.annotationName == fileCaret.annotationName })
+        session.undo.undo()
+        let back = try XCTUnwrap(page.annotations.first { $0.isCaret && $0.annotationName == fileCaret.annotationName })
+        XCTAssertNotNil(back.replacedText)
+        XCTAssertEqual(try dictionary(try XCTUnwrap(back.replacedText)), unchanged)
+
+        let saved = try session.save(as: "readme-example store replace.pdf")
+        XCTAssertTrue(saved.incremental, saved.whyWhole ?? "")
+        XCTAssertEqual(try Self.waste(in: saved.data, after: session.original).unreferenced, [])
+        for marker in [ReplaceLinks.caretMarker, ReplaceLinks.strikeMarker] {
+            XCTAssertNil(saved.data.range(of: Data(marker.dropFirst().utf8)), "\(marker) reached the file")
+        }
+        let reread = try XCTUnwrap(PDFDocument(data: saved.data))
+        XCTAssertLessThan(Self.difference(session.pdf, reread), 0.001, "PDFKit")
+        // Read back as Postilla reads a file: the new mark paired, with its note.
+        EditorState.readAppState(of: reread)
+        ReplaceLinks.linkPairs(in: reread)
+        let readPage = try XCTUnwrap(reread.page(at: 0))
+        let newCaret = try XCTUnwrap(readPage.annotations.first { $0.isCaret && $0.contents == "new words" })
+        XCTAssertTrue(newCaret.isReplaceCaret)
+        XCTAssertNotNil(newCaret.replacedText)
+        XCTAssertTrue(PDFAnnotation.sameColor(try XCTUnwrap(newCaret.replacedText).color, .systemPurple))
+        XCTAssertNotNil(readPage.annotations.first { $0.isCaret && $0.contents == "inserted" && !$0.isReplaceCaret })
+        XCTAssertEqual(readPage.annotations.filter(\.isReplaceCaret).count, fileCarets.count + 1)
+        let unedited = try XCTUnwrap(PDFDocument(data: session.original))
+        let region = [caret, strike, insert].map(\.bounds).reduce(caret.bounds) { $0.union($1) }.insetBy(dx: -2, dy: -2)
+        if let baseline = Self.muPDFDifference(session.original, screen: unedited, in: region),
+           let muPDF = Self.muPDFDifference(saved.data, screen: session.pdf, in: region),
+           let drawn = Self.muPDFDifference(saved.data, screen: unedited, in: region) {
+            print("Where the Replace marks are: MuPDF against PDFKit \(baseline) unedited, \(muPDF) edited; MuPDF's edit changed \(drawn)")
+            XCTAssertLessThan(muPDF - baseline, 0.01, "MuPDF draws them otherwise than the screen")
+            XCTAssertGreaterThan(drawn, 0.01, "MuPDF doesn't draw them")
+        }
+    }
+
     func testMarkupWithoutAnAppearanceIsShownAndDrawnOnEdit() throws {
         let original = try Data(contentsOf: SaveIntegrityTests.data.appendingPathComponent("readme-example.pdf"))
         let document = try Palimpsest.Document(data: original)

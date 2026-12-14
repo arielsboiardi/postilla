@@ -3,7 +3,7 @@ import PalimpsestKit
 import PDFKit
 
 // The trial setting "Edit without PDFKit" (`ReadingSettings.palimpsestAreas`): areas,
-// drawings and lines are kept by Palimpsest (`EditableFile`) and shown by PDFKit through
+// drawings, lines and text markup are kept by Palimpsest (`EditableFile`) and shown by PDFKit through
 // stand-ins. Postilla's editing code still changes a stand-in's PDFKit properties, as for
 // any annotation; each edit then becomes a change to the file's objects, its keys
 // written by `StoreKeys` and its appearance drawn by Palimpsest (areas) or by PDFKit as a
@@ -11,15 +11,17 @@ import PDFKit
 
 extension EditableFile {
     /// The types Postilla edits in Palimpsest: areas, drawings and lines (a line is a Line
-    /// when straight and Ink when curved, and turns from one to the other), highlights and
-    /// underlines. Strikeouts stay PDFKit's until carets move too: a Replace mark is one of
-    /// each, linked (`ReplaceLinks`).
-    static let appTypes: Set<PDFName> = ["Square", "Circle", "Ink", "Line", "Highlight", "Underline", "Squiggly"]
+    /// when straight and Ink when curved, and turns from one to the other), highlights,
+    /// underlines, strikeouts and carets (a Replace mark is one of each: the strikeout's
+    /// /IRT is its caret, see `ReplaceLinks`).
+    static let appTypes: Set<PDFName> = ["Square", "Circle", "Ink", "Line", "Highlight", "Underline", "Squiggly",
+                                         "StrikeOut", "Caret"]
 
     /// A file with those kept by Palimpsest, their stand-ins showing the app's own keys.
     static func postilla(data: Data) throws -> EditableFile {
-        try EditableFile(data: data, ownedTypes: appTypes, drawsItself: { MarkupDrawing.draw($0, in: $1) }) { standIn, d in
+        try EditableFile(data: data, ownedTypes: appTypes, drawsItself: { MarkupDrawing.draw($0, in: $1) }) { standIn, d, document in
             StoreKeys.mirrorAppKeys(d, onto: standIn)
+            StoreKeys.mirrorTextEditKeys(d, in: document, onto: standIn)
             standIn.applyStoredStyle()
         }
     }
@@ -51,6 +53,11 @@ enum StoreKeys {
         }
         d["Border"] = nil
         d["Contents"] = a.contents.flatMap { $0.isEmpty ? nil : PDFObject.text($0) }
+        // Its name, and a Replace mark's intent and reply type (12.5.6.4, Table 176; the
+        // strikeout's /IRT is set by `EditorState`, which knows the caret's object).
+        if let name = a.annotationName { d["NM"] = .text(name) }
+        if let intent = a.value(forAnnotationKey: .intent) as? String { d["IT"] = .name(PDFName(bare(intent))) }
+        if let reply = a.value(forAnnotationKey: .replyType) as? String { d["RT"] = .name(PDFName(bare(reply))) }
         let origin = a.bounds.origin
         switch subtype {
         case "Highlight", "Underline", "Squiggly", "StrikeOut":
@@ -92,6 +99,25 @@ enum StoreKeys {
         }
     }
 
+    private static func bare(_ name: String) -> String { name.hasPrefix("/") ? String(name.dropFirst()) : name }
+
+    /// A Replace mark's keys onto its stand-ins, as PDFKit holds them for its own
+    /// annotations: the /NM, /IT and /RT, and on the strikeout the in-memory link to its
+    /// caret (`ReplaceLinks`), read from its /IRT.
+    static func mirrorTextEditKeys(_ d: PDFDictionary, in document: Document, onto a: PDFAnnotation) {
+        if let name = d["NM"].flatMap({ document.resolve($0).textValue }) {
+            a.setValue(name, forAnnotationKey: .annotationName)
+            if a.isCaret { a.setValue(name, forAnnotationKey: .postillaCaret) }
+        }
+        if let intent = d.name("IT") { a.setValue("/" + intent.string, forAnnotationKey: .intent) }
+        if let reply = d.name("RT") { a.setValue("/" + reply.string, forAnnotationKey: .replyType) }
+        if a.subtypeName == "StrikeOut", d.name("RT") == "Group", case .reference(let caret)? = d["IRT"],
+           let target = document.object(caret).dictionaryValue, target.name("Subtype") == "Caret",
+           let name = target["NM"].flatMap({ document.resolve($0).textValue }) {
+            a.setValue(name, forAnnotationKey: .postillaReplacedBy)
+        }
+    }
+
     private static func hasBorder(_ subtype: PDFName) -> Bool {
         ["Square", "Circle", "Ink", "Line"].contains(subtype)
     }
@@ -125,7 +151,7 @@ enum StoreKeys {
         for key in d.map(\.key) where isAppKey(key.string) { d[key] = nil }
         for (key, value) in a.annotationKeyValues {
             guard let name = (key as? String).map({ $0.hasPrefix("/") ? String($0.dropFirst()) : $0 }),
-                  name.hasPrefix("Postilla"), let object = pdfObject(value, names: name == "PostillaLineEndings") else { continue }
+                  name.hasPrefix("Postilla"), !isMarker(name), let object = pdfObject(value, names: name == "PostillaLineEndings") else { continue }
             d[PDFName(name)] = object
         }
     }
@@ -134,10 +160,11 @@ enum StoreKeys {
     /// `storedValue` and `setStored` read and write those.
     static func mirrorAppKeys(_ d: PDFDictionary, onto a: PDFAnnotation) {
         for (key, _) in a.annotationKeyValues {
-            guard let name = key as? String, isAppKey(String(name.dropFirst(name.hasPrefix("/") ? 1 : 0))) else { continue }
+            guard let name = key as? String, isAppKey(String(name.dropFirst(name.hasPrefix("/") ? 1 : 0))),
+                  !isMarker(bare(name)) else { continue }
             a.removeValue(forAnnotationKey: PDFAnnotationKey(rawValue: name.hasPrefix("/") ? name : "/" + name))
         }
-        for (key, value) in d where isAppKey(key.string) {
+        for (key, value) in d where isAppKey(key.string) && !isMarker(key.string) {
             if let object = foundationValue(value) {
                 a.setValue(object, forAnnotationKey: PDFAnnotationKey(rawValue: "/" + presentName(key.string)))
             }
@@ -147,6 +174,11 @@ enum StoreKeys {
     /// One of the app's keys, under its name or the one it had before the rename (NoteIt).
     private static func isAppKey(_ name: String) -> Bool {
         name.hasPrefix("Postilla") || name.hasPrefix("NoteIt")
+    }
+
+    /// A Replace mark's link, kept in memory and never written (`ReplaceLinks`).
+    private static func isMarker(_ name: String) -> Bool {
+        name == bare(ReplaceLinks.caretMarker) || name == bare(ReplaceLinks.strikeMarker)
     }
 
     /// A key of the app as it's named now.
@@ -222,6 +254,7 @@ extension EditorState {
                 var d = doc.object(standIn.objectID).dictionaryValue ?? [:]
                 let before = d
                 StoreKeys.write(standIn, into: &d)
+                if let caret = Self.replacedBy(standIn, on: page) { d["IRT"] = .reference(caret) }
                 guard d != before else { return }
                 var annotation = Annotation(id: standIn.objectID, dictionary: d)
                 annotation.setModified()
@@ -243,16 +276,29 @@ extension EditorState {
         var ids: [ObjectID] = []
         do {
             let change = try store.edit { doc in
+                // Carets added here, by name: a Replace strikeout added with its caret links to it.
+                var carets: [String: ObjectID] = [:]
+                var strikes: [(ObjectID, PDFAnnotation, PDFPage)] = []
                 for (page, annotation) in items {
                     var d: PDFDictionary = ["Type": .name("Annot"), "F": .integer(AnnotationFlags.print.rawValue)]
                     StoreKeys.write(annotation, into: &d)
+                    if d["NM"] == nil { d["NM"] = .text(UUID().uuidString) }
                     if let author = annotation.userName { d["T"] = .text(author) }
                     var new = Annotation(dictionary: d)
                     new.setModified()
                     new.dictionary["CreationDate"] = new.dictionary["M"]
                     new.setAppearance(normal: try StoreKeys.draw(new, as: annotation, in: doc))
                     guard let pageID = store.pageID(of: page) else { throw PalimpsestError.refused("a page the file doesn't have yet") }
-                    ids.append(try Palimpsest.Page(document: doc, id: pageID).addAnnotation(new))
+                    let id = try Palimpsest.Page(document: doc, id: pageID).addAnnotation(new)
+                    ids.append(id)
+                    if annotation.isCaret, let name = annotation.annotationName { carets[name] = id }
+                    if annotation.value(forAnnotationKey: .postillaReplacedBy) != nil { strikes.append((id, annotation, page)) }
+                }
+                for (id, strike, page) in strikes {
+                    guard let caret = Self.replacedBy(strike, on: page, added: carets),
+                          var d = doc.object(id).dictionaryValue else { continue }
+                    d["IRT"] = .reference(caret)
+                    doc.set(id, to: .dictionary(d))
                 }
             }
             registerStoreUndo(change, actionName: actionName, undone: false)
@@ -261,6 +307,15 @@ extension EditorState {
             return []
         }
         return ids.compactMap { store.standIn(for: $0) }
+    }
+
+    /// A Replace strikeout's caret (its /IRT): the caret named by its link, added with it
+    /// or one of the file's on its page. nil for any other annotation.
+    static func replacedBy(_ strike: PDFAnnotation, on page: PDFPage, added: [String: ObjectID] = [:]) -> ObjectID? {
+        guard strike.subtypeName == "StrikeOut",
+              let name = strike.value(forAnnotationKey: .postillaReplacedBy) as? String else { return nil }
+        if let id = added[name] { return id }
+        return (page.annotations.first { $0.isCaret && $0.annotationName == name } as? StoreAnnotation)?.objectID
     }
 
     /// Takes areas (stand-ins) out of the file.

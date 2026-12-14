@@ -941,9 +941,9 @@ final class EditorState: ObservableObject {
         style.apply(to: caret)
         // A selection over several pages: the strikeout beside the caret is its partner.
         AnnotationFactory.link(last, to: caret)
-        add(strikes + [(page, caret)], actionName: TextEdit.replace.title)
-        selectedAnnotation = caret
-        noteEditingAnnotation = caret
+        let shown = add(strikes + [(page, caret)], actionName: TextEdit.replace.title).last ?? caret
+        selectedAnnotation = shown
+        noteEditingAnnotation = shown
     }
 
     /// Insert Text: a caret between the characters nearest `point` (page space), its note
@@ -955,9 +955,9 @@ final class EditorState: ObservableObject {
         let caret = AnnotationFactory.caret(bounds: AnnotationFactory.caretBounds(at: spot.x, line: spot.line),
                                             replace: false, color: style.platformColor)
         style.apply(to: caret)
-        add([(page, caret)], actionName: TextEdit.insert.title)
-        selectedAnnotation = caret
-        noteEditingAnnotation = caret
+        let shown = add([(page, caret)], actionName: TextEdit.insert.title).first ?? caret
+        selectedAnnotation = shown
+        noteEditingAnnotation = shown
         return true
     }
 
@@ -1123,17 +1123,29 @@ final class EditorState: ObservableObject {
 
     // MARK: - Undoable annotation changes
 
-    func add(_ items: [(PDFPage, PDFAnnotation)], actionName: String) {
-        let owned = items.filter { storeOwns($0.1, on: $0.0) }
-        if !owned.isEmpty { addToStore(owned, actionName: actionName) }
-        let items = items.filter { !storeOwns($0.1, on: $0.0) }
-        guard !items.isEmpty else { return }
-        for (page, annotation) in items { page.addAnnotation(annotation) }
-        undoManager?.registerUndo(withTarget: self) { target in
-            target.remove(items, actionName: actionName)
+    /// Adds annotations; returns them as they are shown: those the file keeps (the trial
+    /// setting) as their stand-ins.
+    @discardableResult
+    func add(_ items: [(PDFPage, PDFAnnotation)], actionName: String) -> [PDFAnnotation] {
+        let isOwned = items.map { storeOwns($0.1, on: $0.0) }
+        let owned = zip(items, isOwned).filter(\.1).map(\.0)
+        var shown: [ObjectIdentifier: PDFAnnotation] = [:]
+        if !owned.isEmpty {
+            let standIns = addToStore(owned, actionName: actionName)
+            if standIns.count == owned.count {
+                for (item, standIn) in zip(owned, standIns) { shown[ObjectIdentifier(item.1)] = standIn }
+            }
         }
-        undoManager?.setActionName(actionName)
-        didChange(pages: items.map(\.0))
+        let rest = zip(items, isOwned).filter { !$0.1 }.map(\.0)
+        if !rest.isEmpty {
+            for (page, annotation) in rest { page.addAnnotation(annotation) }
+            undoManager?.registerUndo(withTarget: self) { target in
+                target.remove(rest, actionName: actionName)
+            }
+            undoManager?.setActionName(actionName)
+            didChange(pages: rest.map(\.0))
+        }
+        return items.map { shown[ObjectIdentifier($0.1)] ?? $0.1 }
     }
 
     func remove(_ items: [(PDFPage, PDFAnnotation)], actionName: String) {
@@ -1193,23 +1205,28 @@ final class EditorState: ObservableObject {
     /// A one-shot, undoable property change.
     func edit(_ annotation: PDFAnnotation, actionName: String, change: (PDFAnnotation) -> Void) {
         if let standIn = annotation as? StoreAnnotation {
+            let color = standIn.color
             change(standIn)
+            Self.showAsDrawn(standIn, colorBefore: color)
             return commitStore(standIn, actionName: actionName)
         }
         let before = AnnotationSnapshot(annotation)
         change(annotation)
-        // Another app's caret takes the size, place and colour it's shown with, so the
-        // drawing PDFKit saves for it is the one on screen.
-        if annotation.isCaret, let page = annotation.page {
-            annotation.bounds = AnnotationFactory.displayBounds(of: annotation, on: page)
-            // A recolour gives both halves the new colour itself.
-            if annotation.color == before.color { annotation.color = annotation.caretColor }
-        }
+        Self.showAsDrawn(annotation, colorBefore: before.color)
         annotation.refreshAppearance()
         guard before != AnnotationSnapshot(annotation) else { return }
         annotation.modificationDate = Date()
         annotation.markEdited()
         registerRestore(before, of: annotation, actionName: actionName)
+    }
+
+    /// Another app's caret takes the size, place and colour it's shown with, so the
+    /// drawing saved for it is the one on screen.
+    private static func showAsDrawn(_ annotation: PDFAnnotation, colorBefore: PlatformColor) {
+        guard annotation.isCaret, let page = annotation.page else { return }
+        annotation.bounds = AnnotationFactory.displayBounds(of: annotation, on: page)
+        // A recolour gives both halves the new colour itself.
+        if annotation.color == colorBefore { annotation.color = annotation.caretColor }
     }
 
     /// Continuous changes (dragging, sliders): one undo step for the whole gesture.
