@@ -2,20 +2,21 @@ import Palimpsest
 import PalimpsestKit
 import PDFKit
 
-// The trial setting "Edit without PDFKit" (`ReadingSettings.palimpsestAreas`): areas,
-// drawings, lines and text markup are kept by Palimpsest (`EditableFile`) and shown by PDFKit through
+// The trial setting "Edit without PDFKit" (`ReadingSettings.palimpsestAreas`): the
+// annotations Postilla makes are kept by Palimpsest (`EditableFile`) and shown by PDFKit through
 // stand-ins. Postilla's editing code still changes a stand-in's PDFKit properties, as for
 // any annotation; each edit then becomes a change to the file's objects, its keys
 // written by `StoreKeys` and its appearance drawn by Palimpsest (areas) or by PDFKit as a
 // brush (the rest), and is undone by putting the objects back.
 
 extension EditableFile {
-    /// The types Postilla edits in Palimpsest: areas, drawings and lines (a line is a Line
-    /// when straight and Ink when curved, and turns from one to the other), highlights,
-    /// underlines, strikeouts and carets (a Replace mark is one of each: the strikeout's
-    /// /IRT is its caret, see `ReplaceLinks`).
+    /// The types Postilla edits in Palimpsest, every type it makes: areas, drawings and
+    /// lines (a line is a Line when straight and Ink when curved, and turns from one to
+    /// the other), highlights, underlines, strikeouts and carets (a Replace mark is one of
+    /// each: the strikeout's /IRT is its caret, see `ReplaceLinks`), notes, text boxes and
+    /// stamps.
     static let appTypes: Set<PDFName> = ["Square", "Circle", "Ink", "Line", "Highlight", "Underline", "Squiggly",
-                                         "StrikeOut", "Caret"]
+                                         "StrikeOut", "Caret", "Text", "FreeText", "Stamp"]
 
     /// A file with those kept by Palimpsest, their stand-ins showing the app's own keys.
     static func postilla(data: Data) throws -> EditableFile {
@@ -34,13 +35,17 @@ enum StoreKeys {
         let subtype = PDFName(a.subtypeName)
         d["Subtype"] = .name(subtype)
         d["Rect"] = .rect(a.bounds.standardized)
-        d["C"] = components(a.color)
+        // A text box's colour is its background (clear: none).
+        d["C"] = subtype == "FreeText" ? a.textBoxBackground.map(components) : components(a.color)
         d["CA"] = nil
         writeAppKeys(of: a, into: &d)
         let opacity = Double(a.opacity)
         d["PostillaOpacity"] = opacity < 0.999 ? .number(opacity) : nil
         // A border style is for shapes and lines (12.5.4); text markup has none.
-        if hasBorder(subtype) {
+        if subtype == "FreeText" {
+            // No border: text boxes have none (12.5.4: a /BS width of 0).
+            d["BS"] = .dictionary(["W": .integer(0)])
+        } else if hasBorder(subtype) {
             var bs: PDFDictionary = ["Type": .name("Border"), "S": .name("S"), "W": .number(Double(a.lineWidth))]
             if let border = a.border, border.style == .dashed, border.lineWidth > 0,
                let pattern = border.dashPattern as? [NSNumber], !pattern.isEmpty {
@@ -88,6 +93,15 @@ enum StoreKeys {
             d["InkList"] = .array((a.paths ?? []).map { path in
                 .numbers(points(of: path).flatMap { [Double($0.x + origin.x), Double($0.y + origin.y)] })
             })
+        case "Text":
+            d["Name"] = .name(PDFName(iconName(a.iconType)))
+        case "FreeText":
+            // Its font and text colour (12.5.6.6, 12.7.4.3), its alignment, and its turn.
+            d["DA"] = FileBridge.defaultAppearance(of: a).map { .string(PDFString(bytes: Array($0.utf8))) }
+            d["Q"] = .integer(a.alignment == .center ? 1 : a.alignment == .right ? 2 : 0)
+            d["Rotate"] = a.textBoxTurns == 0 ? nil : .integer(a.textBoxTurns * 90)
+        case "Stamp":
+            if let name = a.stampName, !name.isEmpty { d["Name"] = .name(PDFName(bare(name))) }
         case "Line":
             d["InkList"] = nil
             d["L"] = .numbers([a.startPoint.x + origin.x, a.startPoint.y + origin.y,
@@ -118,17 +132,49 @@ enum StoreKeys {
         }
     }
 
+    /// A text note's icon name (12.5.6.4, Table 175).
+    private static func iconName(_ icon: PDFTextAnnotationIconType) -> String {
+        switch icon {
+        case .comment: "Comment"
+        case .key: "Key"
+        case .help: "Help"
+        case .newParagraph: "NewParagraph"
+        case .paragraph: "Paragraph"
+        case .insert: "Insert"
+        default: "Note"
+        }
+    }
+
     private static func hasBorder(_ subtype: PDFName) -> Bool {
         ["Square", "Circle", "Ink", "Line"].contains(subtype)
     }
 
-    /// The appearance: Palimpsest's drawing for areas, PDFKit's (the brush) for the rest.
+    /// The appearance: Palimpsest's drawing for areas, Postilla's for the types it draws
+    /// (notes, text boxes, stamps placed here, carets and squiggly underlines), PDFKit's
+    /// (the brush) for the rest.
     static func draw(_ annotation: Annotation, as shown: PDFAnnotation, in document: Document) throws -> ObjectID {
         let d = annotation.dictionary
+        func imported(_ picture: Data?) throws -> ObjectID {
+            guard let picture else { throw PalimpsestError.refused("the annotation can't be drawn") }
+            return try Appearance.importing(page: 0, of: picture, into: document)
+        }
         switch annotation.subtype {
         case "Square", "Circle":
             return try Appearance.drawShape(annotation, lineOpacity: d.number("PostillaOpacity") ?? 1,
                                             fillOpacity: d.number("PostillaFillOpacity") ?? 1, in: document)
+        case "Text":
+            // Postilla's post-it, as it shows notes (upright in the annotation's own space).
+            return try imported(StoreAnnotation.picture(of: shown.bounds) {
+                StickyNoteDrawing.drawPostIt(in: shown.bounds, color: shown.color, context: $0)
+            })
+        case "FreeText":
+            return try imported(StoreAnnotation.picture(of: shown.bounds) { TextBoxDrawing.draw(shown, in: $0) })
+        case "Stamp":
+            // Placed here: Postilla draws it. Otherwise (moved, resized, its note changed) it
+            // keeps its drawing, which a reader fits to its new /Rect (12.5.5).
+            if shown is StampAnnotation { return try imported(StoreAnnotation.pdfKitPicture(of: shown)) }
+            if case .reference(let drawing)? = d["AP"]?.dictionaryValue?["N"] { return drawing }
+            return try imported(StoreAnnotation.pdfKitPicture(of: shown))
         default:
             // Squiggly underlines (and carets) PDFKit doesn't draw: Postilla's own drawing,
             // which PDFKit's drawing hook doesn't reach for a picture.
@@ -191,8 +237,9 @@ enum StoreKeys {
         case let n as NSNumber:
             return CFGetTypeID(n) == CFBooleanGetTypeID() ? .bool(n.boolValue) : .number(n.doubleValue)
         case let s as String:
+            // A leading "/" is a name, as PDFKit writes it (/PostillaStamp /Check).
             let bare = s.hasPrefix("/") ? String(s.dropFirst()) : s
-            return names ? .name(PDFName(bare)) : .text(s)
+            return names || s.hasPrefix("/") ? .name(PDFName(bare)) : .text(s)
         case let items as [Any]:
             return .array(items.compactMap { pdfObject($0, names: names) })
         default:
@@ -205,7 +252,8 @@ enum StoreKeys {
         case .bool(let b): return NSNumber(value: b)
         case .integer(let i): return NSNumber(value: i)
         case .real(let r): return NSNumber(value: r)
-        case .name(let n): return n.string
+        // With its "/", so it's written back as a name (`pdfObject`).
+        case .name(let n): return "/" + n.string
         case .string: return value.textValue
         case .array(let items): return items.compactMap(foundationValue) as NSArray
         default: return nil

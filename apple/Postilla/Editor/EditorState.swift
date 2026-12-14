@@ -964,9 +964,9 @@ final class EditorState: ObservableObject {
     func addNote(at point: CGPoint, on page: PDFPage) {
         let note = AnnotationFactory.note(at: point, color: style(for: .note).platformColor)
         style(for: .note).apply(to: note)
-        add([(page, note)], actionName: "Add Note")
-        selectedAnnotation = note
-        noteEditingAnnotation = note
+        let shown = add([(page, note)], actionName: "Add Note").first ?? note
+        selectedAnnotation = shown
+        noteEditingAnnotation = shown
     }
 
     func addInk(points: [CGPoint], on page: PDFPage) {
@@ -1101,14 +1101,17 @@ final class EditorState: ObservableObject {
                 refreshOverlays()
             } else {
                 annotation.modificationDate = Date()
-                add([(page, annotation)], actionName: "Add Text Box")
-                if select { selectedAnnotation = annotation }
+                let shown = add([(page, annotation)], actionName: "Add Text Box").first ?? annotation
+                if select { selectedAnnotation = shown }
             }
         } else if let before {
             if isEmpty {
                 // Back as it was, then deleted: undo brings back the old text.
                 before.apply(to: annotation)
                 delete(annotation)
+            } else if let standIn = annotation as? StoreAnnotation {
+                // The file's: the typing (or nothing) becomes a change to it.
+                commitStore(standIn, actionName: "Edit Text")
             } else if before != AnnotationSnapshot(annotation) {
                 annotation.modificationDate = Date()
                 annotation.markEdited()
@@ -1586,7 +1589,7 @@ struct AnnotationSnapshot: Equatable {
         stamp = Uncompared(EditStamp(annotation))
         strokes = annotation.subtypeName == "Ink" ? InkStrokes(annotation) : nil
         bounds = annotation.bounds
-        color = annotation.color
+        color = annotation.colorOrClear
         contents = annotation.contents
         lineWidth = annotation.lineWidth
         quadPoints = annotation.isTextMarkup ? annotation.quadrilateralPoints?.map(\.pdfPoint) : nil

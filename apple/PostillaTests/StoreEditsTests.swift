@@ -33,6 +33,13 @@ final class StoreEditsTests: XCTestCase {
             undo.endUndoGrouping()
         }
 
+        /// One undo step that returns what it made.
+        func step2<T>(_ body: () -> T) -> T {
+            undo.beginUndoGrouping()
+            defer { undo.endUndoGrouping() }
+            return body()
+        }
+
         func save(as name: String, file: StaticString = #filePath, line: UInt = #line) throws -> FileBridge.Saved {
             let saved = try XCTUnwrap(bridge.save(pdf))
             XCTAssertEqual(bridge.unrecordedChanges, [], file: file, line: line)
@@ -273,7 +280,10 @@ final class StoreEditsTests: XCTestCase {
         session.step { editor.add([(page, highlight)], actionName: "Highlight") }
         let copiedData = try XCTUnwrap(editor.pdfData(ofPages: [0]))
         let copied = try XCTUnwrap(PDFDocument(data: copiedData))
-        XCTAssertEqual(copied.page(at: 0)?.annotations.compactMap(\.type).sorted(), page.annotations.compactMap(\.type).sorted())
+        // (Less the popup PDFKit makes up for a note it reads, which the screen's note, a
+        // stand-in, doesn't have.)
+        XCTAssertEqual(copied.page(at: 0)?.annotations.compactMap(\.type).filter { $0 != "Popup" }.sorted(),
+                       page.annotations.compactMap(\.type).filter { $0 != "Popup" }.sorted())
         XCTAssertLessThan(Self.difference(session.pdf, copied), 0.001, "PDFKit")
         if let baseline, let muPDF = Self.muPDFDifference(copiedData, screen: session.pdf, in: region) {
             XCTAssertLessThan(muPDF - baseline, 0.01, "MuPDF draws them otherwise than the screen")
@@ -457,6 +467,98 @@ final class StoreEditsTests: XCTestCase {
            let muPDF = Self.muPDFDifference(saved.data, screen: session.pdf, in: region),
            let drawn = Self.muPDFDifference(saved.data, screen: unedited, in: region) {
             print("Where the Replace marks are: MuPDF against PDFKit \(baseline) unedited, \(muPDF) edited; MuPDF's edit changed \(drawn)")
+            XCTAssertLessThan(muPDF - baseline, 0.01, "MuPDF draws them otherwise than the screen")
+            XCTAssertGreaterThan(drawn, 0.01, "MuPDF doesn't draw them")
+        }
+    }
+
+    /// Notes, text boxes and stamps: every type Postilla makes is now the file's.
+    func testNotesTextBoxesAndStampsAreEditedAndSaved() throws {
+        let session = try Session("readme-example.pdf")
+        let editor = session.editor
+        let page = try XCTUnwrap(session.pdf.page(at: 0))
+        func dictionary(_ a: PDFAnnotation) throws -> PDFDictionary {
+            try XCTUnwrap(session.store.document.object(try XCTUnwrap(a as? StoreAnnotation).objectID).dictionaryValue)
+        }
+
+        // A note: a post-it, its text in /Contents.
+        session.step { editor.addNote(at: CGPoint(x: 80, y: 120), on: page) }
+        let note = try XCTUnwrap(editor.selectedAnnotation as? StoreAnnotation)
+        XCTAssertIdentical(editor.noteEditingAnnotation, note)
+        session.step { editor.setNote("A note", of: note) }
+        XCTAssertEqual(try dictionary(note)["Contents"]?.textValue, "A note")
+        XCTAssertEqual(try dictionary(note).name("Name"), "Note")
+        XCTAssertNotNil(try dictionary(note)["AP"])
+        // The file's note, shown 24 points wide as PDFKit shows it, its text changed.
+        let fileNote = try XCTUnwrap(page.annotations.first { $0.type == "Text" && $0 !== note } as? StoreAnnotation)
+        XCTAssertEqual(fileNote.bounds.width, 24)
+        session.step { editor.setNote("Changed", of: fileNote) }
+        XCTAssertEqual(try dictionary(fileNote)["Contents"]?.textValue, "Changed")
+
+        // A text box, typed in.
+        editor.addTextBox(topLeft: CGPoint(x: 300, y: 120), width: nil, on: page)
+        editor.textEditorChanged("Hello box")
+        session.step { editor.endTextEditing() }
+        let box = try XCTUnwrap(editor.selectedAnnotation as? StoreAnnotation)
+        XCTAssertTrue(box.isTextBox)
+        var d = try dictionary(box)
+        XCTAssertEqual(d["Contents"]?.textValue, "Hello box")
+        let da = try XCTUnwrap(d["DA"]?.stringValue.map { String(decoding: $0.bytes, as: UTF8.self) })
+        XCTAssertTrue(da.contains(" Tf "), da)
+        XCTAssertEqual(d.integer("Q"), 0)
+        XCTAssertEqual(d["BS"]?.dictionaryValue?.integer("W"), 0)
+        XCTAssertNil(d["C"], "no background")
+        XCTAssertNotNil(d["AP"])
+        // Typed in again, and made bold.
+        editor.beginTextEditing(box)
+        editor.textEditorChanged("Hello again, box")
+        session.step { editor.endTextEditing() }
+        XCTAssertEqual(try dictionary(box)["Contents"]?.textValue, "Hello again, box")
+        var bold = box.textBoxFont
+        bold.bold = true
+        session.step { editor.styleTextBox(box, actionName: "Bold") { $0.setTextBoxFont(bold) } }
+        d = try dictionary(box)
+        let boldDA = try XCTUnwrap(d["DA"]?.stringValue.map { String(decoding: $0.bytes, as: UTF8.self) })
+        XCTAssertTrue(boldDA.contains("Bold"), boldDA)
+        // Read back onto the stand-in: the same font.
+        XCTAssertEqual(box.font?.fontName, bold.platformFont.fontName)
+
+        // A stamp placed, then moved: it keeps its drawing.
+        let stamp = try XCTUnwrap(session.step2 { editor.placeStamp(.mark(.check), at: CGPoint(x: 450, y: 120), on: page) } as? StoreAnnotation)
+        let drawing = try dictionary(stamp)["AP"]?.dictionaryValue?["N"]
+        XCTAssertNotNil(drawing)
+        XCTAssertEqual(try dictionary(stamp).name("PostillaStamp"), "Check")
+        session.step { editor.edit(stamp, actionName: "Move") { $0.bounds = $0.bounds.offsetBy(dx: 20, dy: 0) } }
+        XCTAssertEqual(try dictionary(stamp)["AP"]?.dictionaryValue?["N"], drawing)
+        XCTAssertEqual(try dictionary(stamp)["Rect"]?.rectValue?.minX ?? 0, Double(stamp.bounds.minX), accuracy: 0.01)
+
+        // Undone and redone: the text box's typing.
+        session.undo.undo() // move
+        session.undo.undo() // stamp
+        session.undo.undo() // bold
+        session.undo.undo() // typing
+        XCTAssertEqual(try dictionary(box)["Contents"]?.textValue, "Hello box")
+        session.undo.redo(); session.undo.redo(); session.undo.redo(); session.undo.redo()
+        XCTAssertEqual(try dictionary(box)["Contents"]?.textValue, "Hello again, box")
+
+        let saved = try session.save(as: "readme-example store notes boxes stamps.pdf")
+        XCTAssertTrue(saved.incremental, saved.whyWhole ?? "")
+        XCTAssertEqual(try Self.waste(in: saved.data, after: session.original).unreferenced, [])
+        let reread = try XCTUnwrap(PDFDocument(data: saved.data))
+        XCTAssertLessThan(Self.difference(session.pdf, reread), 0.001, "PDFKit")
+        EditorState.readAppState(of: reread)
+        let back = try XCTUnwrap(reread.page(at: 0)?.annotations)
+        XCTAssertNotNil(back.first { $0.type == "Text" && $0.contents == "A note" })
+        XCTAssertNotNil(back.first { $0.type == "Text" && $0.contents == "Changed" })
+        let boxBack = try XCTUnwrap(back.first { $0.type == "FreeText" && $0.contents == "Hello again, box" })
+        XCTAssertEqual(boxBack.font?.fontName, bold.platformFont.fontName)
+        XCTAssertNotNil(back.first { $0.type == "Stamp" && $0.stampKind == "Check" })
+        let unedited = try XCTUnwrap(PDFDocument(data: session.original))
+        let region = [note, box, stamp].map(\.bounds).reduce(box.bounds) { $0.union($1) }.insetBy(dx: -2, dy: -2)
+        if let baseline = Self.muPDFDifference(session.original, screen: unedited, in: region),
+           let muPDF = Self.muPDFDifference(saved.data, screen: session.pdf, in: region),
+           let drawn = Self.muPDFDifference(saved.data, screen: unedited, in: region) {
+            print("Where the notes, boxes and stamps are: MuPDF against PDFKit \(baseline) unedited, \(muPDF) edited; MuPDF's edit changed \(drawn)")
             XCTAssertLessThan(muPDF - baseline, 0.01, "MuPDF draws them otherwise than the screen")
             XCTAssertGreaterThan(drawn, 0.01, "MuPDF doesn't draw them")
         }

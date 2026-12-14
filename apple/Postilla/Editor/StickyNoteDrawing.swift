@@ -1,3 +1,4 @@
+import PalimpsestKit
 import PDFKit
 import CoreGraphics
 import ObjectiveC
@@ -24,6 +25,18 @@ enum StickyNoteDrawing {
     static func install() {
         guard !isInstalled else { return }
         isInstalled = true
+        // The trial's stand-ins (`StoreAnnotation`) draw their file's drawing, unless Postilla
+        // shows the type its own way: notes as post-its, and a text box being typed in not at all.
+        StoreAnnotation.screenDrawing = { annotation, box, context in
+            if annotation === TextBoxEditing.hidden { return true }
+            guard annotation.subtypeName == "Text", annotation.shouldDisplay else { return false }
+            context.saveGState()
+            let turns = AnnotationSpace.showPage(of: annotation, box: box, in: context) ? annotation.page?.quarterTurns ?? 0 : 0
+            drawPostIt(in: AnnotationSpace.turn(context, about: annotation.bounds, quarterTurns: turns),
+                       color: annotation.color, context: context)
+            context.restoreGState()
+            return true
+        }
         let selector = #selector(PDFAnnotation.draw(with:in:))
         guard let method = class_getInstanceMethod(PDFAnnotation.self, selector) else { return }
         let original = unsafeBitCast(method_getImplementation(method), to: Original.self)

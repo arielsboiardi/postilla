@@ -171,6 +171,12 @@ extension PDFAnnotation {
         if isTextBox { TextBoxDrawing.take(self) }
     }
 
+    /// `color`, or clear where it has none. PDFKit's `color` is nil once it's clear (a text
+    /// box without a background), though Swift takes it as never nil: kept in a value, that
+    /// nil made the whole value read as nil (a snapshot of the box, so typing in it again
+    /// was taken for a new box).
+    var colorOrClear: PlatformColor { value(forKey: "color") as? PlatformColor ?? .clear }
+
     // MARK: Opacity, fill and outline
     //
     // While a document is open, opacity is the alpha of `color` (an area's outline) and an

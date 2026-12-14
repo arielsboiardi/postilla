@@ -42,7 +42,7 @@ with tests of its own (`Tests/PalimpsestKitTests`); Postilla's use of it is test
 | `PalimpsestKit/FileBridge.swift` | Saving a PDFKit document as an update of its file: matching, what changed, the read-back check |
 | `Document.swift` (journal) | `recordingChange`, `undo`, `redo`: undo by putting back the objects an edit changed |
 | `Appearance.swift` (drawing) | `drawShape`: square and circle appearances; `standalonePage`: an appearance as a one-page PDF, for Core Graphics |
-| `PalimpsestKit/EditableFile.swift` | Trial: a file kept by Palimpsest for the whole session, its squares and circles shown in PDFKit by stand-ins |
+| `PalimpsestKit/EditableFile.swift` | Trial: a file kept by Palimpsest for the whole session, the annotations an app edits shown in PDFKit by stand-ins |
 | `PalimpsestKit/EditStamps.swift` | `markEdited()` and `EditStamp`: an app's record of the annotations it changed, undo included |
 
 Where the code differs from the draft above:
@@ -651,11 +651,12 @@ after a save writes the removal; 400 squares on a page draw in 3.5 ms with stand
 3.2 ms when PDFKit draws them from the file.
 
 **In Postilla**, behind Settings ▸ "Edit annotations without PDFKit (trial)", off by
-default (`StoreEdits.swift`, `StoreEditsTests`), for areas, drawings, lines, highlights,
-underlines (straight and squiggly), strikeouts and carets (Insert and Replace marks):
+default (`StoreEdits.swift`, `StoreEditsTests`), for every type Postilla makes: areas,
+drawings, lines, highlights, underlines (straight and squiggly), strikeouts and carets
+(Insert and Replace marks), notes, text boxes and stamps:
 
 - A file opened with it on is read by `EditableFile`; its squares, circles, ink, lines,
-  highlights, underlines, strikeouts and carets are stand-ins, each where its annotation was in PDFKit's list
+  highlights, underlines, strikeouts, carets, notes, text boxes and stamps are stand-ins, each where its annotation was in PDFKit's list
   (the annotations after it are added again, PDFKit only adding at the end), so the
   order PDFKit lists, draws and saves is the file's (a Postilla line is a Line when straight, Ink when curved, and
   turns from one to the other in place). A `FileBridge` built on the store (`store:`) takes every other edit from
@@ -666,7 +667,10 @@ underlines (straight and squiggly), strikeouts and carets (Insert and Replace ma
   At the end of each edit, `StoreKeys` writes them as the annotation's keys (Postilla's
   own /Postilla… keys, and /Postilla… ones from before the rename taken as those), its appearance is drawn, and the change is the
   undo step. Areas are drawn by Palimpsest; drawings and lines by PDFKit as a brush
-  (`StoreAnnotation.pdfKitPicture`, imported with `Appearance.importing`). A drag moves the stand-in's
+  (`StoreAnnotation.pdfKitPicture`, imported with `Appearance.importing`); notes,
+  text boxes, carets and squiggly underlines by Postilla's own drawing code
+  (`StoreAnnotation.picture(of:draw:)`), as it shows them; a stamp placed here by its
+  own drawing, and a stamp moved or resized keeps the drawing it has. A drag moves the stand-in's
   bounds live; the drawing follows when the drag ends. New areas and deleted ones are
   added to and removed from the file's objects.
 - Each edit draws anew, so a drawing replaced before a save is an object nothing refers
@@ -678,10 +682,22 @@ underlines (straight and squiggly), strikeouts and carets (Insert and Replace ma
   the same stream (`Document.sharedStream`, which looks among the file's streams of the
   same length). Objects set to what the file already has (a radio button set /Off that
   was off) aren't written either (`Document.leftOut`).
-- Text boxes are still PDFKit's. The bridge writes a text box's /DA itself, from its font
-  and colour, where PDFKit's copy has it wrong (PDFKit 27.2 writes a new box's /DA as a
-  name in a file read from disk, and readers lose its font). A kept annotation that the
-  file shows otherwise than the screen is written again rather than the save refused.
+- A stand-in draws its file's drawing on screen, unless the app draws the type its own
+  way (`StoreAnnotation.screenDrawing`): Postilla shows notes as its upright post-it,
+  and a text box being typed in not at all (the text view over it shows the text).
+  A note's stand-in is 24 points wide, its top left where the file's /Rect has it, as
+  PDFKit shows notes; PDFKit's popups for the replaced annotations are taken off the
+  page (the file's stay in the file as they are), and so is the popup PDFKit gives any
+  text note put on a page, which it would list and save as its own.
+- A text box's /DA is written from its font and colour (`FileBridge.defaultAppearance`,
+  a string: PDFKit 27.2 writes a new box's /DA as a name in a file read from disk, and
+  readers lose its font), /Q from its alignment, /C from its background (none when
+  clear), /BS width 0, and Postilla's turn as /Rotate; a stand-in reads them back.
+  Without the trial setting, the bridge still writes a text box's /DA where PDFKit's
+  copy has it wrong. A kept annotation that the file shows otherwise than the screen is
+  written again rather than the save refused.
+- Postilla's keys whose value is a name are kept with a leading "/" on the annotation
+  (as PDFKit writes them: /PostillaStamp /Check) and written as names.
 - Pages taken out as a new file (a document of some pages, pages copied or dragged
   out) are written by Palimpsest whenever the file has a bridge, with the trial setting
   or without: `FileBridge.currentDocument(of:)` builds what a save would write (the
@@ -696,8 +712,11 @@ underlines (straight and squiggly), strikeouts and carets (Insert and Replace ma
 
 **Not tried yet**: stand-ins in the live `PDFView` (tiles, scrolling, the selection
 overlay), a deleted stand-in brought back by undo (it comes back last in PDFKit's list,
-and so is saved last in /Annots), popups of owned annotations, live previews of style
-sliders.
+and so is saved last in /Annots), popups of owned annotations (a note's stand-in has
+none; Postilla edits a note's text in its own card), live previews of style sliders, and
+recolouring a stamp once placed (Postilla offers it only on its own `StampAnnotation`,
+which a stand-in isn't; the stamp's content is in memory only, so its drawing can't be
+made again in another colour).
 
 **Phases**:
 
@@ -711,8 +730,10 @@ sliders.
    which PDFKit doesn't draw), strikeouts and carets (done: a Replace mark's strikeout
    gets /IRT to its caret's object, /RT /Group and /IT /StrikeOutTextEdit, its caret /IT
    /Replace and an /NM; the link Postilla keeps in memory (`ReplaceLinks`) is read from
-   /IRT onto the stand-ins and never written; carets drawn by `MarkupDrawing`), then
-   notes (the icon), text boxes, stamps. For each type:
+   /IRT onto the stand-ins and never written; carets drawn by `MarkupDrawing`), notes
+   (done: /Name from the icon, drawn as Postilla's post-it), text boxes (done: /DA, /Q,
+   /Rotate, drawn by `TextBoxDrawing`) and stamps (done: /Name for a standard stamp,
+   /PostillaStamp as a name). For each type:
    - *Keys*: a translator writes the type's keys from the properties Postilla's editing
      code sets on its stand-in, as `AreaKeys` does for areas. This is what keeps PDFKit's
      writer out of the file, and is the work per type.

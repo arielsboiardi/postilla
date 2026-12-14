@@ -70,11 +70,26 @@ public final class EditableFile {
             var made = zip(theirs, owned).reduce(into: [ObjectIdentifier: StoreAnnotation]()) { made, pair in
                 made[ObjectIdentifier(pair.0)] = makeStandIn(for: pair.1)
             }
+            // The popups PDFKit keeps for them (its own, or the file's) go with them: a
+            // stand-in has none, and the file's stay in the file as they are.
+            let replaced = Set(theirs.map(ObjectIdentifier.init))
+            let popups = Set(listed.compactMap { a in a.popup.flatMap { replaced.contains(ObjectIdentifier(a)) ? ObjectIdentifier($0) : nil } })
             for annotation in listed[first...] { pdfPage.removeAnnotation(annotation) }
-            for annotation in listed[first...] {
-                pdfPage.addAnnotation(made.removeValue(forKey: ObjectIdentifier(annotation)) ?? annotation)
+            for popup in listed[..<first] where popups.contains(ObjectIdentifier(popup)) { pdfPage.removeAnnotation(popup) }
+            for annotation in listed[first...] where !popups.contains(ObjectIdentifier(annotation)) {
+                Self.place(made.removeValue(forKey: ObjectIdentifier(annotation)) ?? annotation, on: pdfPage)
             }
         }
+    }
+
+    /// Adds an annotation to a page. PDFKit gives a text note added to a page a popup of
+    /// its own, which it lists and saves: a stand-in's is taken off, since the file has
+    /// the note's popups as they are.
+    private static func place(_ annotation: PDFAnnotation, on page: PDFPage) {
+        page.addAnnotation(annotation)
+        guard annotation is StoreAnnotation, let popup = annotation.popup else { return }
+        page.removeAnnotation(popup)
+        annotation.popup = nil
     }
 
     /// A stand-in for annotation `id`, showing it, not yet on a page.
@@ -203,7 +218,7 @@ public final class EditableFile {
                 if let changed, !changed.contains(id.number), !(standIn.formNumber.map(changed.contains) ?? false) { continue }
                 show(dictionary, on: standIn)
             } else {
-                pdfPage.addAnnotation(makeStandIn(for: id))
+                Self.place(makeStandIn(for: id), on: pdfPage)
             }
         }
     }
@@ -285,7 +300,10 @@ public final class StoreAnnotation: PDFAnnotation {
     /// line's with /CA as its alpha), border, contents and author. They are what an app
     /// reads; changing them changes nothing in the file.
     func showProperties(_ d: PDFDictionary, in document: Document) {
-        let rect = d["Rect"]?.rectValue?.standardized ?? .zero
+        var rect = d["Rect"]?.rectValue?.standardized ?? .zero
+        // A text note's icon, as PDFKit shows one: 24 points wide, its top left corner
+        // where the file's is.
+        if d.name("Subtype") == "Text" { rect = CGRect(x: rect.minX, y: rect.maxY - 24, width: 24, height: 24) }
         if bounds != rect { bounds = rect }
         let alpha = CGFloat(d.number("CA") ?? 1)
         color = Self.color(d["C"]?.arrayValue?.compactMap(\.numberValue))?.withAlphaComponent(alpha) ?? .clear
@@ -323,6 +341,23 @@ public final class StoreAnnotation: PDFAnnotation {
             quadrilateralPoints = stride(from: 0, to: numbers.count - 1, by: 2).map {
                 NSValue(kitPoint: CGPoint(x: numbers[$0] - rect.minX, y: numbers[$0 + 1] - rect.minY))
             }
+        } else if subtype == "Text" {
+            iconType = Self.iconType(d.name("Name"))
+        } else if subtype == "FreeText" {
+            showDefaultAppearance(d["DA"].flatMap { document.resolve($0).stringValue }.map { String(decoding: $0.bytes, as: UTF8.self) })
+            switch d.integer("Q") ?? 0 {
+            case 1: alignment = .center
+            case 2: alignment = .right
+            default: alignment = .left
+            }
+            let key = PDFAnnotationKey(rawValue: "/Rotate")
+            if let turn = d.integer("Rotate"), turn % 360 != 0 {
+                setValue(NSNumber(value: turn), forAnnotationKey: key)
+            } else {
+                removeValue(forAnnotationKey: key)
+            }
+        } else if subtype == "Stamp" {
+            if let name = d.name("Name") { stampName = name.string }
         } else if subtype == "Line", let l = d["L"]?.arrayValue?.compactMap(\.numberValue), l.count == 4 {
             startPoint = CGPoint(x: l[0] - rect.minX, y: l[1] - rect.minY)
             endPoint = CGPoint(x: l[2] - rect.minX, y: l[3] - rect.minY)
@@ -330,6 +365,45 @@ public final class StoreAnnotation: PDFAnnotation {
             startLineStyle = ends.count == 2 ? Self.lineStyle(ends[0]) : .none
             endLineStyle = ends.count == 2 ? Self.lineStyle(ends[1]) : .none
         }
+    }
+
+    /// A text note's icon (12.5.6.4, Table 175).
+    static func iconType(_ name: PDFName?) -> PDFTextAnnotationIconType {
+        switch name?.string {
+        case "Comment": return .comment
+        case "Key": return .key
+        case "Help": return .help
+        case "NewParagraph": return .newParagraph
+        case "Paragraph": return .paragraph
+        case "Insert": return .insert
+        default: return .note
+        }
+    }
+
+    /// A text box's font and text colour from its /DA (12.7.4.3): "/Helvetica 14 Tf 0 g".
+    /// A font this system doesn't have by that name is Helvetica at that size.
+    func showDefaultAppearance(_ da: String?) {
+        let tokens = (da ?? "").split(whereSeparator: { $0 == " " || $0 == "\n" || $0 == "\r" }).map(String.init)
+        var size: CGFloat = 12, name = "Helvetica"
+        var color = KitColor.black
+        for (i, token) in tokens.enumerated() {
+            let operands = { (n: Int) -> [CGFloat]? in
+                guard i >= n else { return nil }
+                let values = tokens[(i - n)..<i].compactMap { Double($0) }.map { CGFloat($0) }
+                return values.count == n ? values : nil
+            }
+            switch token {
+            case "Tf" where i >= 2:
+                if tokens[i - 2].hasPrefix("/") { name = String(tokens[i - 2].dropFirst()) }
+                if let s = Double(tokens[i - 1]), s > 0 { size = CGFloat(s) }
+            case "g": if let v = operands(1) { color = KitColor(white: v[0], alpha: 1) }
+            case "rg": if let v = operands(3) { color = KitColor(red: v[0], green: v[1], blue: v[2], alpha: 1) }
+            case "k": if let v = operands(4) { color = Self.color(v.map(Double.init)) ?? color }
+            default: break
+            }
+        }
+        font = KitFont(name: name, size: size) ?? KitFont(name: "Helvetica", size: size)
+        fontColor = color
     }
 
     /// Text markup annotations (12.5.6.10).
@@ -403,7 +477,13 @@ public final class StoreAnnotation: PDFAnnotation {
         }
     }
 
+    /// Draws a stand-in on screen in place of its drawing from the file, when it returns
+    /// true: an app's own look for a type (Postilla's post-it notes), or nothing for one
+    /// being edited in place. Called on PDFKit's drawing threads.
+    public static var screenDrawing: ((StoreAnnotation, PDFDisplayBox, CGContext) -> Bool)?
+
     public override func draw(with box: PDFDisplayBox, in context: CGContext) {
+        if let hook = Self.screenDrawing, hook(self, box, context) { return }
         lock.lock()
         let drawing = self.drawing
         lock.unlock()

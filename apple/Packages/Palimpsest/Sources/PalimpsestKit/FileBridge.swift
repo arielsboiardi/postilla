@@ -236,7 +236,7 @@ public final class FileBridge {
     }
 
     /// A text box's /DA as PDFKit writes it: its font, size and text colour.
-    static func defaultAppearance(of annotation: PDFAnnotation) -> String? {
+    public static func defaultAppearance(of annotation: PDFAnnotation) -> String? {
         guard let font = annotation.font else { return nil }
         func number(_ x: CGFloat) -> String {
             var text = String(format: "%.4f", Double(x))
@@ -724,6 +724,7 @@ public final class FileBridge {
 import AppKit
 typealias KitColor = NSColor
 typealias KitBezierPath = NSBezierPath
+typealias KitFont = NSFont
 
 extension NSBezierPath {
     func addLineSegment(to point: CGPoint) { line(to: point) }
@@ -752,6 +753,7 @@ func pathElements(_ path: NSBezierPath) -> [[CGPoint]] {
 import UIKit
 typealias KitColor = UIColor
 typealias KitBezierPath = UIBezierPath
+typealias KitFont = UIFont
 
 extension UIBezierPath {
     func addLineSegment(to point: CGPoint) { addLine(to: point) }

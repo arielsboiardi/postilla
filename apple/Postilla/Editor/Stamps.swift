@@ -731,15 +731,17 @@ extension EditorState {
         frame.origin.y = min(max(frame.minY, pageBox.minY), pageBox.maxY - frame.height)
         let stamp = StampAnnotation(content: content, bounds: frame, ink: stampInks[content.inkKey], quarterTurns: turns)
         stamp.modificationDate = Date()
-        switch content {
-        case .signature: add([(page, stamp)], actionName: "Add Signature")
-        case .mark(.check): add([(page, stamp)], actionName: "Add Checkmark")
-        case .mark(.cross): add([(page, stamp)], actionName: "Add Cross")
-        case .image: add([(page, stamp)], actionName: "Add Image")
-        default: add([(page, stamp)], actionName: "Add Stamp")
+        let actionName = switch content {
+        case .signature: "Add Signature"
+        case .mark(.check): "Add Checkmark"
+        case .mark(.cross): "Add Cross"
+        case .image: "Add Image"
+        default: "Add Stamp"
         }
-        selectedAnnotation = stamp
-        return stamp
+        // The trial setting's stand-in, if the file keeps it.
+        let shown = add([(page, stamp)], actionName: actionName).first ?? stamp
+        selectedAnnotation = shown
+        return shown
     }
 
     /// Signs a signature field with a saved signature: placed over the field, filling it.
