@@ -670,8 +670,12 @@ drawings, lines, highlights, underlines (straight and squiggly), strikeouts and 
   (`StoreAnnotation.pdfKitPicture`, imported with `Appearance.importing`); notes,
   text boxes, carets and squiggly underlines by Postilla's own drawing code
   (`StoreAnnotation.picture(of:draw:)`), as it shows them; a stamp placed here by its
-  own drawing, and a stamp moved or resized keeps the drawing it has. A drag moves the stand-in's
-  bounds live; the drawing follows when the drag ends. New areas and deleted ones are
+  own drawing, and a stamp moved or resized keeps the drawing it has. While a drag changes a
+  stand-in (a point of a line, a range, a corner), it's drawn from its properties as
+  PDFKit draws them (`StoreAnnotation.isBeingEdited`), and its file's drawing is made
+  when the drag ends; a stamp, whose drawing only the file has, is moved and resized as
+  its drawing. On a turned page, PDFKit's drawing for an appearance is made from a copy
+  on no page, since PDFKit turns most types' drawings by their page's turn. New areas and deleted ones are
   added to and removed from the file's objects.
 - Each edit draws anew, so a drawing replaced before a save is an object nothing refers
   to: an update leaves out objects added since the last save that nothing it writes

@@ -1239,6 +1239,9 @@ final class EditorState: ObservableObject {
 
     func liveEdit(_ annotation: PDFAnnotation, change: (PDFAnnotation) -> Void) {
         change(annotation)
+        // The file's (the trial setting): drawn from what changes until the change is made
+        // and drawn (but stamps, whose drawing only the file has).
+        if let standIn = annotation as? StoreAnnotation, !standIn.isStamp { standIn.isBeingEdited = true }
         annotation.markEdited()
         annotation.refreshAppearance()
         if let page = annotation.page { pdfView?.annotationsChanged(on: page) }
@@ -1248,7 +1251,12 @@ final class EditorState: ObservableObject {
     func endLiveEdit(actionName: String) {
         guard let (annotation, before) = liveEdit else { return }
         liveEdit = nil
-        if let standIn = annotation as? StoreAnnotation { return commitStore(standIn, actionName: actionName) }
+        if let standIn = annotation as? StoreAnnotation {
+            commitStore(standIn, actionName: actionName)
+            standIn.isBeingEdited = false
+            if let page = standIn.page { pdfView?.annotationsChanged(on: page) }
+            return
+        }
         // Back where it started: the state it had, which a save needn't write.
         guard before != AnnotationSnapshot(annotation) else { return before.stamp.value.apply(to: annotation) }
         annotation.modificationDate = Date()

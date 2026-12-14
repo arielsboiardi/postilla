@@ -520,6 +520,43 @@ final class StoreEditsTests: XCTestCase {
         }
     }
 
+    /// A point of a line dragged: the line is drawn as it changes, not only once the drag
+    /// ends (a stand-in draws its file's drawing, made when the change is).
+    func testALineFollowsItsPointWhileDragged() throws {
+        let first = try Session("readme-example.pdf")
+        let firstPage = try XCTUnwrap(first.pdf.page(at: 0))
+        first.step { first.editor.addLine(through: [CGPoint(x: 80, y: 40), CGPoint(x: 150, y: 90), CGPoint(x: 230, y: 30)], on: firstPage) }
+        let session = try Session(data: try first.save(as: "readme-example store line to drag.pdf").data)
+        let page = try XCTUnwrap(session.pdf.page(at: 0))
+        let line = try XCTUnwrap(page.annotations.first { $0.isSpline } as? StoreAnnotation)
+        var points = try XCTUnwrap(line.splinePoints)
+        let pageBox = page.bounds(for: .mediaBox)
+        func picture() -> [UInt8] {
+            let (w, h) = (Int(pageBox.width), Int(pageBox.height))
+            var bytes = [UInt8](repeating: 255, count: w * h * 4)
+            bytes.withUnsafeMutableBytes { buffer in
+                let context = CGContext(data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+                line.draw(with: .mediaBox, in: context)
+            }
+            return bytes
+        }
+        func differing(_ a: [UInt8], _ b: [UInt8]) -> Int {
+            stride(from: 0, to: a.count, by: 4).filter { i in (0..<3).contains { abs(Int(a[i + $0]) - Int(b[i + $0])) > 60 } }.count
+        }
+        let before = picture()
+        points[1] = CGPoint(x: 150, y: 20)   // the middle point pulled down
+        session.editor.beginLiveEdit(line)
+        session.editor.liveEdit(line) { AnnotationFactory.setSpline(points, of: $0) }
+        let dragging = picture()
+        session.step { session.editor.endLiveEdit(actionName: "Move Point") }
+        XCTAssertFalse(line.isBeingEdited)
+        let made = picture()
+        XCTAssertGreaterThan(differing(before, made), 200, "the line didn't change")
+        // While dragged, it's drawn as it is once the change is made.
+        XCTAssertLessThan(differing(dragging, made), differing(before, made) / 10, "the line didn't follow its point")
+    }
+
     /// Notes, text boxes and stamps: every type Postilla makes is now the file's.
     func testNotesTextBoxesAndStampsAreEditedAndSaved() throws {
         let session = try Session("readme-example.pdf")

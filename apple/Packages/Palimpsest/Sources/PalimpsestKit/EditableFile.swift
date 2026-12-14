@@ -278,6 +278,15 @@ public final class StoreAnnotation: PDFAnnotation {
 
     private let lock = NSLock()
     private var drawing: Drawing?
+    private var drawnFromProperties = false
+
+    /// Whether it's drawn from its PDFKit properties, as PDFKit draws them, rather than
+    /// with its file's drawing: while an app changes them live (a point of a line
+    /// dragged), before the change is made one to the file and drawn.
+    public var isBeingEdited: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return drawnFromProperties }
+        set { lock.lock(); drawnFromProperties = newValue; lock.unlock() }
+    }
 
     init(id: ObjectID, subtype: PDFName, rect: CGRect) {
         objectID = id
@@ -499,8 +508,9 @@ public final class StoreAnnotation: PDFAnnotation {
     public override func draw(with box: PDFDisplayBox, in context: CGContext) {
         if let hook = Self.screenDrawing, hook(self, box, context) { return }
         lock.lock()
-        let drawing = self.drawing
+        let drawing = self.drawing, live = drawnFromProperties
         lock.unlock()
+        if live { return super.draw(with: box, in: context) }
         // Its bounds, which follow a drag before the drag is made a change.
         let rect = bounds.standardized
         guard let drawing, let page = drawing.page, rect.width > 0, rect.height > 0 else { return }
