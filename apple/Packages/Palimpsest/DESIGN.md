@@ -583,6 +583,34 @@ changes to the end of the file" turns the bridge off.
 **Untitled documents** have no file to add to: their first save is PDFKit's, and later
 saves add to it.
 
+**Merging a session's saves.** While a document is open, every save (⌘S or autosave)
+is a working save: autosave writes one a couple of seconds after each edit. When the
+document closes (its tab, or the app quitting), Postilla replaces them with one update
+(`Document.mergingUpdates(of:since:)`): the file's bytes as opened, then what the
+session's updates changed in all. Objects keep their numbers. Drawings replaced during
+the session, objects changed and set back (a page turned and turned back), and
+everything written more than once (a PDF/A file's XMP metadata, rewritten on each save
+to keep its dates in step) are written once or not at all. A paper annotated with eleven
+autosaves went from 356 KB of updates to 50 KB.
+
+It is the one time Postilla rewrites bytes it already wrote, and only its own from this
+session. It merges only when:
+
+- every save in the session added to the file as it was opened (no whole save between);
+- the file on disk is exactly what Postilla last wrote (no other app or sync changed it);
+- the file isn't signed;
+- the merged file reads as the last save: every object the same under the same number,
+  the untouched ones where the opened file has them, and it passes the save rules.
+
+Otherwise the file is left as saved, which is valid at every moment: a crash before
+closing just leaves the session's separate updates. Closing the window isn't closing the
+documents: the tabs stay open with their undo history, which may need drawings a merge
+leaves out, so the merge waits for them to close.
+
+For comparison, MuPDF (1.28) writes each incremental save as its own update, leaves
+replaced objects in the file, and doesn't update /Info or the XMP metadata; making a file
+smaller means rewriting it whole (`mutool clean`, garbage collection). Its journal
+(`pdf_save_journal`, `pdf_save_snapshot`) keeps a session's work outside the file instead.
 
 ## Palimpsest as the model (moving off PDFKit's writer)
 
@@ -854,7 +882,9 @@ other apps that rewrite the file. A signed revision can be shown the way Acrobat
 "view signed version" does.
 
 Undo within a session already crosses saves: saving doesn't clear the undo history, and
-the next save writes the undo as one more update.
+the next save writes the undo as one more update. Since a session's saves are merged
+when the document closes (see "Merging a session's saves"), a version is a session: what
+the file was when it was closed, not every autosave.
 
 ### Compact File (a user choice, never automatic)
 

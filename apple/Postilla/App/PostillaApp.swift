@@ -60,7 +60,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard Workspace.shared.saveAllBeforeQuitting() else { return .terminateCancel }
         Workspace.shared.persistSession()
-        for document in Workspace.shared.documents { document.editor.saveReadingPosition() }
+        for document in Workspace.shared.documents {
+            document.mergeSessionSaves()
+            document.editor.saveReadingPosition()
+        }
         return .terminateNow
     }
 }

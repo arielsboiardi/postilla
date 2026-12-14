@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import Palimpsest
 import PalimpsestKit
 import PDFKit
 import UniformTypeIdentifiers
@@ -55,6 +56,14 @@ final class OpenDocument: ObservableObject, Identifiable {
     /// The file was signed when read. Its signatures stay valid for the part they sign
     /// when changes are added at its end, so it's never written anew.
     private let isSignedFile: Bool
+
+    /// The file as read when opened, while every save since added to it: the saves made
+    /// while a document is open are working saves, merged into one update when it closes
+    /// (`mergeSessionSaves()`). nil once a save wrote the file anew, another app changed
+    /// it, or it's signed.
+    private var sessionStart: Data?
+    /// The bytes last written to the file here.
+    private var lastWritten: Data?
 
     /// Whether we started security-scoped access (files reopened from bookmarks).
     private var scopedAccess: Bool
@@ -113,6 +122,7 @@ final class OpenDocument: ObservableObject, Identifiable {
         self.scopedAccess = scopedAccess
         isSignedFile = SignedPDF.isSigned(data)
         protectsSignatures = isSignedFile
+        sessionStart = isSignedFile ? nil : data
         editor = EditorState(document: pdf)
         editor.store = store
         editor.readingURL = url
@@ -186,6 +196,7 @@ final class OpenDocument: ObservableObject, Identifiable {
         stamp = FileStamp(url)
         changedOnDisk = false
         differsFromDisk = true
+        sessionStart = nil
     }
 
     /// ⌘S: writes changes to the file now, if there are any. In a signed file, asks first.
@@ -358,6 +369,7 @@ final class OpenDocument: ObservableObject, Identifiable {
         let data = saved.data
         do {
             try Self.write(data, to: url)
+            noteWritten(data)
             didWrite(data)
             noteWholeSave(saved)
             stamp = FileStamp(url)
@@ -443,6 +455,7 @@ final class OpenDocument: ObservableObject, Identifiable {
             saveError = error.localizedDescription
             return
         }
+        noteWritten(saved.data)
         didWrite(saved.data)
         noteWholeSave(saved)
         pendingSave?.cancel()
@@ -475,8 +488,39 @@ final class OpenDocument: ObservableObject, Identifiable {
         }
     }
 
+    /// `data` was written as the file: the session's saves can still be merged if it's
+    /// the file as opened with updates added.
+    private func noteWritten(_ data: Data) {
+        lastWritten = data
+        if let start = sessionStart, data.count < start.count || data.prefix(start.count) != start {
+            sessionStart = nil
+        }
+    }
+
+    /// When the document closes (its tab, or the app quitting): writes the file as it was
+    /// opened plus one update with what this session's saves changed, in place of those
+    /// saves (`Document.mergingUpdates`). Only when the file on disk is exactly what was
+    /// last written here; the bytes the file had when opened are kept as they were.
+    /// Not while the document stays open: undo may need what the merge leaves out.
+    func mergeSessionSaves() {
+        guard let url, let start = sessionStart, let written = lastWritten, written.count > start.count,
+              !changedOnDisk, !fileChangedSinceRead,
+              let onDisk = try? Data(contentsOf: url), onDisk == written else { return }
+        do {
+            let merged = try Palimpsest.Document.mergingUpdates(of: written, since: start)
+            guard merged.count < written.count else { return }
+            try Self.write(merged, to: url)
+            lastWritten = merged
+            stamp = FileStamp(url)
+            FileBridge.log.notice("Merged the session's saves: \(written.count - start.count) bytes of updates became \(merged.count - start.count)")
+        } catch {
+            FileBridge.log.notice("The session's saves weren't merged: \(String(describing: error), privacy: .public)")
+        }
+    }
+
     /// Gives up file access. Call when the tab closes, after `saveBeforeClosing()`.
     func close() {
+        mergeSessionSaves()
         editor.saveReadingPosition()
         pendingSave?.cancel()
         watcher = nil

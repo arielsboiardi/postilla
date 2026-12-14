@@ -133,6 +133,12 @@ public final class Document: ObjectSource {
         return id
     }
 
+    /// New objects get numbers from `size` on: the numbers below it are set by number
+    /// (merging updates keeps the numbers they gave).
+    func reserveNumbers(below size: Int) {
+        nextNumber = max(nextNumber, size)
+    }
+
     /// Deletes object `id`: it becomes a free entry, with its generation raised by one.
     /// An object added here and never written is simply dropped.
     public func free(_ id: ObjectID) {
