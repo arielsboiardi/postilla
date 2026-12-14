@@ -437,7 +437,21 @@ public final class StoreAnnotation: PDFAnnotation {
     /// of its bounds (in page coordinates): an appearance for `Appearance.importing`, for
     /// types Palimpsest doesn't draw yet. PDFKit then decides only how it looks.
     public static func pdfKitPicture(of annotation: PDFAnnotation) -> Data? {
-        picture(of: annotation.bounds) { context in
+        // On a turned page PDFKit turns most types' drawing by the page's turn (ink,
+        // lines, squares, underlines…, not highlights), as it shows them; an appearance is
+        // drawn in the page's space, and turns with the page when shown (12.5.5). Off any
+        // page, PDFKit draws it so: a copy, of the properties PDFKit holds.
+        let isPDFKits = annotation is StoreAnnotation || Swift.type(of: annotation) == PDFAnnotation.self
+        if isPDFKits, let page = annotation.page, page.rotation % 360 != 0, let subtype = annotation.type {
+            var properties = annotation.annotationKeyValues
+            properties.removeValue(forKey: PDFAnnotationKey.appearanceDictionary.rawValue)
+            properties.removeValue(forKey: PDFAnnotationKey.page.rawValue)
+            let copy = PDFAnnotation(bounds: annotation.bounds, forType: PDFAnnotationSubtype(rawValue: subtype),
+                                     withProperties: properties)
+            copy.bounds = annotation.bounds
+            return picture(of: annotation.bounds) { copy.draw(with: .mediaBox, in: $0) }
+        }
+        return picture(of: annotation.bounds) { context in
             if let standIn = annotation as? StoreAnnotation {
                 standIn.drawAsPDFKit(in: context)
             } else {

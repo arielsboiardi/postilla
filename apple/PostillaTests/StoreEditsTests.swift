@@ -14,8 +14,13 @@ final class StoreEditsTests: XCTestCase {
         let undo = UndoManager()
         var pdf: PDFDocument { store.pdf }
 
-        init(_ name: String) throws {
-            original = try Data(contentsOf: SaveIntegrityTests.data.appendingPathComponent(name))
+        convenience init(_ name: String) throws {
+            try self.init(data: Data(contentsOf: SaveIntegrityTests.data.appendingPathComponent(name)))
+        }
+
+        /// A file opened from its bytes (one saved earlier: reopened).
+        init(data: Data) throws {
+            original = data
             store = try EditableFile.postilla(data: original)
             editor = EditorState(document: store.pdf)
             editor.store = store
@@ -469,6 +474,49 @@ final class StoreEditsTests: XCTestCase {
             print("Where the Replace marks are: MuPDF against PDFKit \(baseline) unedited, \(muPDF) edited; MuPDF's edit changed \(drawn)")
             XCTAssertLessThan(muPDF - baseline, 0.01, "MuPDF draws them otherwise than the screen")
             XCTAssertGreaterThan(drawn, 0.01, "MuPDF doesn't draw them")
+        }
+    }
+
+    /// On a turned page: drawings and lines from the file moved, and new ones, are saved
+    /// as drawn. (PDFKit turns most annotations' drawings by their page's turn; drawn so
+    /// for their appearance, they came out turned, beyond their own box and cut off.)
+    func testDrawingsOnATurnedPageAreSavedAsDrawn() throws {
+        // A curve drawn and saved, and the file opened again.
+        let first = try Session("readme-example.pdf")
+        let firstPage = try XCTUnwrap(first.pdf.page(at: 0))
+        let squiggle = (0..<30).map { CGPoint(x: 80 + Double($0) * 6, y: 50 + sin(Double($0) / 3) * 25) }
+        first.step { first.editor.addLine(through: Array(squiggle.enumerated().filter { $0.offset % 5 == 0 }.map(\.element)), closed: true, on: firstPage) }
+        let session = try Session(data: try first.save(as: "readme-example store curve.pdf").data)
+        let editor = session.editor
+        let page = try XCTUnwrap(session.pdf.page(at: 0))
+        session.step { editor.rotatePages([0], by: 90) }
+        XCTAssertEqual(page.rotation, 90)
+        let fileInk = try XCTUnwrap(page.annotations.first { $0.type == "Ink" } as? StoreAnnotation)
+        XCTAssertTrue(fileInk.isSpline)
+        session.step { editor.edit(fileInk, actionName: "Move") { $0.bounds = $0.bounds.offsetBy(dx: 15, dy: -10) } }
+        session.step { editor.addLine(through: [CGPoint(x: 300, y: 20), CGPoint(x: 360, y: 90), CGPoint(x: 450, y: 40)], on: page) }
+        let line = try XCTUnwrap(editor.selectedAnnotation as? StoreAnnotation)
+        session.step { editor.edit(line, actionName: "Move") { $0.bounds = $0.bounds.offsetBy(dx: -20, dy: 5) } }
+        session.step { editor.addArea(CGRect(x: 100, y: 30, width: 60, height: 40), on: page) }
+
+        let saved = try session.save(as: "readme-example store turned page.pdf")
+        XCTAssertTrue(saved.incremental, saved.whyWhole ?? "")
+        XCTAssertEqual(saved.problems, [])
+        let reread = try XCTUnwrap(PDFDocument(data: saved.data))
+        XCTAssertEqual(reread.page(at: 0)?.rotation, 90)
+        XCTAssertLessThan(Self.difference(session.pdf, reread), 0.001, "PDFKit")
+        // Each drawing is drawn unturned, in the page's space (its turn is the page's).
+        for annotation in [fileInk, line] {
+            let d = try XCTUnwrap(session.store.document.object(annotation.objectID).dictionaryValue)
+            let drawing = try XCTUnwrap(d["AP"]?.dictionaryValue?.reference("N"))
+            let content = String(decoding: try XCTUnwrap(session.store.document.object(drawing).streamValue).decodedData(), as: UTF8.self)
+            XCTAssertFalse(content.contains("0 -1 1 0 "), "\(annotation.type ?? "") drawn turned")
+        }
+        let region = fileInk.bounds.union(line.bounds).insetBy(dx: -4, dy: -4)
+        let unedited = try XCTUnwrap(PDFDocument(data: session.original))
+        if let baseline = Self.muPDFDifference(session.original, screen: unedited, in: region),
+           let muPDF = Self.muPDFDifference(saved.data, screen: session.pdf, in: region) {
+            print("Where the drawings on the turned page are: MuPDF against PDFKit \(baseline) unedited, \(muPDF) edited")
         }
     }
 
