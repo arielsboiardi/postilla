@@ -23,14 +23,23 @@ struct PDFKitView {
 extension PDFKitView: NSViewRepresentable {
     func makeNSView(context: Context) -> AnnotatingPDFView {
         let view = hostedView()
-        view.topContentInset = topInset
-        view.leftContentInset = leftInset
+        applyInsets(to: view)
         DispatchQueue.main.async { view.window?.makeFirstResponder(view) }
         return view
     }
     func updateNSView(_ view: AnnotatingPDFView, context: Context) {
-        view.topContentInset = topInset
-        view.leftContentInset = leftInset
+        applyInsets(to: view)
+    }
+
+    /// New insets refit and scroll the pages, and the editor publishes what that changes
+    /// (overlays, zoom, page): it must not happen while SwiftUI is updating views, as when
+    /// the sidebar comes and goes with the page overview. Set them on the next turn.
+    private func applyInsets(to view: AnnotatingPDFView) {
+        let top = topInset, left = leftInset
+        DispatchQueue.main.async {
+            view.topContentInset = top
+            view.leftContentInset = left
+        }
     }
 }
 #else
