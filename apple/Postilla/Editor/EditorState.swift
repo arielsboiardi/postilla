@@ -359,13 +359,23 @@ final class EditorState: ObservableObject {
     private func syncCurrentPage() {
         guard let page = pdfView?.currentPage else { return }
         let index = document.index(for: page)
-        if index != currentPageIndex { currentPageIndex = index }
+        publishLater { if index != $0.currentPageIndex { $0.currentPageIndex = index } }
+    }
+
+    /// PDFKit posts page and scale changes while SwiftUI is updating views (the view is
+    /// made in `makeNSView`, and new insets re-fit the page in `updateNSView`); publishing
+    /// then is undefined behaviour, so published state follows on the next turn.
+    private func publishLater(_ change: @escaping (EditorState) -> Void) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            change(self)
+        }
     }
 
     private func syncZoom() {
         guard let view = pdfView else { return }
         let percent = Int((view.scaleFactor * 100).rounded())
-        if percent != zoomPercent { zoomPercent = percent }
+        publishLater { if percent != $0.zoomPercent { $0.zoomPercent = percent } }
         syncPagesUnderPagePill()
     }
 
@@ -388,7 +398,7 @@ final class EditorState: ObservableObject {
         let covered = view.visiblePages.contains { page in
             view.convert(page.bounds(for: view.displayBox), from: page).intersects(zone)
         }
-        if covered != pagesUnderPagePill { pagesUnderPagePill = covered }
+        publishLater { if covered != $0.pagesUnderPagePill { $0.pagesUnderPagePill = covered } }
     }
 
     // MARK: - Tools
