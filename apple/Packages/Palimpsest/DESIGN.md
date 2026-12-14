@@ -623,10 +623,13 @@ after a save writes the removal; 400 squares on a page draw in 3.5 ms with stand
 3.2 ms when PDFKit draws them from the file.
 
 **In Postilla**, behind Settings ▸ "Edit annotations without PDFKit (trial)", off by
-default (`StoreEdits.swift`, `StoreEditsTests`), for areas, drawings and lines:
+default (`StoreEdits.swift`, `StoreEditsTests`), for areas, drawings, lines, highlights and
+underlines (straight and squiggly):
 
-- A file opened with it on is read by `EditableFile`; its squares, circles, ink and
-  lines are stand-ins (a Postilla line is a Line when straight, Ink when curved, and
+- A file opened with it on is read by `EditableFile`; its squares, circles, ink, lines,
+  highlights and underlines are stand-ins, each where its annotation was in PDFKit's list
+  (the annotations after it are added again, PDFKit only adding at the end), so the
+  order PDFKit lists, draws and saves is the file's (a Postilla line is a Line when straight, Ink when curved, and
   turns from one to the other in place). A `FileBridge` built on the store (`store:`) takes every other edit from
   PDFKit as before, leaves the stand-ins to the store, and builds its update on the
   store's document, so one save writes both.
@@ -664,8 +667,9 @@ default (`StoreEdits.swift`, `StoreEditsTests`), for areas, drawings and lines:
   Save a Copy writes PDFKit's copy elsewhere.
 
 **Not tried yet**: stand-ins in the live `PDFView` (tiles, scrolling, the selection
-overlay), stand-ins among other annotations in /Annots order (they are drawn on top, and
-saved last in /Annots), popups of owned annotations, live previews of style sliders.
+overlay), a deleted stand-in brought back by undo (it comes back last in PDFKit's list,
+and so is saved last in /Annots), popups of owned annotations, live previews of style
+sliders.
 
 **Phases**:
 
@@ -674,8 +678,10 @@ saved last in /Annots), popups of owned annotations, live previews of style slid
    extracted documents become `Document()` with imported pages (`importPages`), so they
    keep their annotations' objects.
 2. *Annotations Postilla makes*: squares and circles (done, behind the trial setting),
-   ink and lines (done, drawn by the brush), then highlights, underlines, strikeouts,
-   carets, notes (the icon), text boxes, stamps. For each type:
+   ink and lines (done, drawn by the brush), highlights and underlines (done: their
+   /QuadPoints in page space, no /BS; squiggly ones drawn by Postilla's `MarkupDrawing`,
+   which PDFKit doesn't draw), then strikeouts and carets together (a Replace mark is one
+   of each, linked by /IRT), notes (the icon), text boxes, stamps. For each type:
    - *Keys*: a translator writes the type's keys from the properties Postilla's editing
      code sets on its stand-in, as `AreaKeys` does for areas. This is what keeps PDFKit's
      writer out of the file, and is the work per type.

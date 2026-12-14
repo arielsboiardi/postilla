@@ -732,6 +732,7 @@ extension NSBezierPath {
 extension NSValue {
     var kitRect: CGRect { rectValue }
     var kitPoint: CGPoint { pointValue }
+    convenience init(kitPoint: CGPoint) { self.init(point: kitPoint) }
 }
 
 /// A path's elements, each as its points (a closing element has none).
@@ -759,6 +760,7 @@ extension UIBezierPath {
 extension NSValue {
     var kitRect: CGRect { cgRectValue }
     var kitPoint: CGPoint { cgPointValue }
+    convenience init(kitPoint: CGPoint) { self.init(cgPoint: kitPoint) }
 }
 
 /// A path's elements, each as its points (a closing element has none).

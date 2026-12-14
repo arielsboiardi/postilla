@@ -283,6 +283,120 @@ final class StoreEditsTests: XCTestCase {
         try SaveIntegrityTests.write(copiedData, as: "readme-example store pages copied.pdf")
     }
 
+    func testHighlightsAndUnderlinesAreEditedAndSaved() throws {
+        let session = try Session("readme-example.pdf")
+        let editor = session.editor
+        let page = try XCTUnwrap(session.pdf.page(at: 0))
+        // Text on one line of the page (as PDFKit finds it), from x to x.
+        // "scholarly communication…", clear of the file's own marks.
+        let lineY = 192.0
+        func selection(_ from: Double, _ to: Double) -> PDFSelection {
+            page.selection(from: CGPoint(x: from, y: lineY), to: CGPoint(x: to, y: lineY))!
+        }
+        func marks(_ type: String) -> [StoreAnnotation] {
+            page.annotations.compactMap { $0 as? StoreAnnotation }.filter { $0.type == type }
+        }
+        let before = Set(page.annotations.map(ObjectIdentifier.init))
+        func added(_ type: String) -> [StoreAnnotation] { marks(type).filter { !before.contains(ObjectIdentifier($0)) } }
+
+        // A highlight, then one that overlaps it: they join, as with PDFKit's.
+        session.step { editor.applyMarkup(.highlight, subtype: .highlight, to: selection(100, 150)) }
+        let highlight = try XCTUnwrap(added("Highlight").first)
+        let shortWidth = highlight.bounds.width
+        session.step { editor.applyMarkup(.highlight, subtype: .highlight, to: selection(130, 200)) }
+        XCTAssertEqual(added("Highlight").count, 1)
+        XCTAssertGreaterThan(highlight.bounds.width, shortWidth)
+        // The file's keys: quad points in page space for each line, no border.
+        let d = try XCTUnwrap(session.store.document.object(highlight.objectID).dictionaryValue)
+        XCTAssertEqual(d["QuadPoints"]?.arrayValue?.count, highlight.lineRects.count * 8)
+        let quads = d["QuadPoints"]?.arrayValue?.compactMap(\.numberValue) ?? []
+        XCTAssertEqual(quads.first ?? 0, Double(highlight.lineRects[0].minX), accuracy: 0.01)
+        XCTAssertNil(d["BS"])
+        XCTAssertNotNil(d["AP"])
+
+        session.step { editor.edit(highlight, actionName: "Colour") { $0.setColor(.systemGreen) } }
+        session.step { editor.setNote("Check this", of: highlight) }
+        session.step { editor.applyMarkup(.underline, subtype: .underline, to: selection(100, 150)) }
+        session.step { editor.applyMarkup(.underline, subtype: .squiggly, to: selection(160, 200)) }
+        XCTAssertEqual(added("Underline").count, 1)
+        XCTAssertEqual(added("Squiggly").count, 1)
+        // Undone and redone: the same marks.
+        session.undo.undo()
+        XCTAssertEqual(added("Squiggly").count, 0)
+        session.undo.redo()
+        XCTAssertEqual(added("Squiggly").count, 1)
+
+        let region = (added("Underline") + added("Squiggly")).map(\.bounds).reduce(highlight.bounds) { $0.union($1) }.insetBy(dx: -2, dy: -2)
+        let unedited = try XCTUnwrap(PDFDocument(data: session.original))
+        let baseline = Self.muPDFDifference(session.original, screen: unedited, in: region)
+        let saved = try session.save(as: "readme-example store markup.pdf")
+        XCTAssertTrue(saved.incremental, saved.whyWhole ?? "")
+        XCTAssertEqual(try Self.waste(in: saved.data, after: session.original).unreferenced, [])
+        XCTAssertEqual(try Self.waste(in: saved.data, after: session.original).repeated, 0)
+        let reread = try XCTUnwrap(PDFDocument(data: saved.data))
+        XCTAssertLessThan(Self.difference(session.pdf, reread), 0.001, "PDFKit")
+        if let baseline, let muPDF = Self.muPDFDifference(saved.data, screen: session.pdf, in: region),
+           let drawn = Self.muPDFDifference(saved.data, screen: unedited, in: region) {
+            print("Where the marks are: MuPDF against PDFKit \(baseline) unedited, \(muPDF) edited; MuPDF's edit changed \(drawn)")
+            XCTAssertLessThan(muPDF - baseline, 0.01, "MuPDF draws them otherwise than the screen")
+            XCTAssertGreaterThan(drawn, 0.01, "MuPDF doesn't draw them")
+        }
+        // Read back as Postilla reads a file: the marks, their lines, colour and note.
+        EditorState.readAppState(of: reread)
+        func near(_ a: PDFAnnotation) -> Bool { abs(a.bounds.minX - highlight.bounds.minX) < 0.5 && abs(a.bounds.minY - highlight.bounds.minY) < 0.5 }
+        let back = try XCTUnwrap(reread.page(at: 0)?.annotations.first { $0.type == "Highlight" && near($0) })
+        XCTAssertEqual(back.contents, "Check this")
+        XCTAssertTrue(PDFAnnotation.sameColor(back.color, .systemGreen))
+        XCTAssertEqual(back.lineRects.count, highlight.lineRects.count)
+        for (a, b) in zip(back.lineRects, highlight.lineRects) {
+            XCTAssertEqual(a.minX, b.minX, accuracy: 0.01)
+            XCTAssertEqual(a.maxY, b.maxY, accuracy: 0.01)
+        }
+        XCTAssertNotNil(reread.page(at: 0)?.annotations.first { $0.type == "Squiggly" })
+
+        // The note undone after the save: the next save writes the highlight without it.
+        session.undo.undo() // squiggly
+        session.undo.undo() // underline
+        session.undo.undo() // note
+        XCTAssertNil(highlight.contents)
+        let undone = try session.save(as: "readme-example store markup undone.pdf")
+        XCTAssertTrue(undone.incremental, undone.whyWhole ?? "")
+        let undoneBack = try XCTUnwrap(PDFDocument(data: undone.data)?.page(at: 0)?.annotations)
+        XCTAssertNil(undoneBack.first { $0.type == "Highlight" && near($0) }?.contents)
+        XCTAssertNotNil(undoneBack.first { $0.type == "Highlight" && near($0) })
+        XCTAssertEqual(undoneBack.filter { $0.type == "Underline" }.count, unedited.page(at: 0)!.annotations.filter { $0.type == "Underline" }.count)
+        XCTAssertLessThan(Self.difference(session.pdf, PDFDocument(data: undone.data)!), 0.001, "PDFKit")
+    }
+
+    /// A highlight another app wrote without an appearance (12.5.5 allows it) is shown,
+    /// drawn from its keys, and an edit gives it one.
+    func testMarkupWithoutAnAppearanceIsShownAndDrawnOnEdit() throws {
+        let original = try Data(contentsOf: SaveIntegrityTests.data.appendingPathComponent("readme-example.pdf"))
+        let document = try Palimpsest.Document(data: original)
+        let pageID = try document.pageIDs[0]
+        var bare = Annotation.markup("Highlight", quads: [CGPoint(x: 70, y: 220), CGPoint(x: 190, y: 220),
+                                                          CGPoint(x: 70, y: 206), CGPoint(x: 190, y: 206)],
+                                     color: [1, 0.8, 0])
+        bare.dictionary["AP"] = nil
+        _ = try Palimpsest.Page(document: document, id: pageID).addAnnotation(bare)
+        let withBare = try document.savedData()
+
+        let store = try EditableFile.postilla(data: withBare)
+        let page = try XCTUnwrap(store.pdf.page(at: 0))
+        let standIn = try XCTUnwrap(page.annotations.first { $0.type == "Highlight" } as? StoreAnnotation)
+        XCTAssertEqual(standIn.lineRects.count, 1)
+        // Drawn: the highlight's colour where it is.
+        let reference = try XCTUnwrap(PDFDocument(data: original))
+        XCTAssertGreaterThan(Self.difference(store.pdf, reference), 0.001, "the bare highlight isn't drawn")
+
+        let editor = EditorState(document: store.pdf)
+        editor.store = store
+        editor.undoManager = UndoManager()
+        editor.edit(standIn, actionName: "Colour") { $0.setColor(.systemPink) }
+        let d = try XCTUnwrap(store.document.object(standIn.objectID).dictionaryValue)
+        XCTAssertNotNil(d["AP"], "an edit draws it")
+    }
+
     /// What an update writes that nothing uses: objects nothing the file uses refers to,
     /// and streams with the same bytes as another it adds.
     static func waste(in saved: Data, after original: Data) throws -> (unreferenced: [Int], repeated: Int) {

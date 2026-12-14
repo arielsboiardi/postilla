@@ -11,12 +11,14 @@ import PDFKit
 
 extension EditableFile {
     /// The types Postilla edits in Palimpsest: areas, drawings and lines (a line is a Line
-    /// when straight and Ink when curved, and turns from one to the other).
-    static let appTypes: Set<PDFName> = ["Square", "Circle", "Ink", "Line"]
+    /// when straight and Ink when curved, and turns from one to the other), highlights and
+    /// underlines. Strikeouts stay PDFKit's until carets move too: a Replace mark is one of
+    /// each, linked (`ReplaceLinks`).
+    static let appTypes: Set<PDFName> = ["Square", "Circle", "Ink", "Line", "Highlight", "Underline", "Squiggly"]
 
     /// A file with those kept by Palimpsest, their stand-ins showing the app's own keys.
     static func postilla(data: Data) throws -> EditableFile {
-        try EditableFile(data: data, ownedTypes: appTypes) { standIn, d in
+        try EditableFile(data: data, ownedTypes: appTypes, drawsItself: { MarkupDrawing.draw($0, in: $1) }) { standIn, d in
             StoreKeys.mirrorAppKeys(d, onto: standIn)
             standIn.applyStoredStyle()
         }
@@ -35,17 +37,30 @@ enum StoreKeys {
         writeAppKeys(of: a, into: &d)
         let opacity = Double(a.opacity)
         d["PostillaOpacity"] = opacity < 0.999 ? .number(opacity) : nil
-        var bs: PDFDictionary = ["Type": .name("Border"), "S": .name("S"), "W": .number(Double(a.lineWidth))]
-        if let border = a.border, border.style == .dashed, border.lineWidth > 0,
-           let pattern = border.dashPattern as? [NSNumber], !pattern.isEmpty {
-            bs["S"] = .name("D")
-            bs["D"] = .numbers(pattern.map(\.doubleValue))
+        // A border style is for shapes and lines (12.5.4); text markup has none.
+        if hasBorder(subtype) {
+            var bs: PDFDictionary = ["Type": .name("Border"), "S": .name("S"), "W": .number(Double(a.lineWidth))]
+            if let border = a.border, border.style == .dashed, border.lineWidth > 0,
+               let pattern = border.dashPattern as? [NSNumber], !pattern.isEmpty {
+                bs["S"] = .name("D")
+                bs["D"] = .numbers(pattern.map(\.doubleValue))
+            }
+            d["BS"] = .dictionary(bs)
+        } else {
+            d["BS"] = nil
         }
-        d["BS"] = .dictionary(bs)
         d["Border"] = nil
         d["Contents"] = a.contents.flatMap { $0.isEmpty ? nil : PDFObject.text($0) }
         let origin = a.bounds.origin
         switch subtype {
+        case "Highlight", "Underline", "Squiggly", "StrikeOut":
+            // Page coordinates, four points per line in the order readers use (upper left,
+            // upper right, lower left, lower right; 12.5.6.10). PDFKit's are relative to
+            // the bounds' origin.
+            d["QuadPoints"] = .numbers((a.quadrilateralPoints ?? []).flatMap { value -> [Double] in
+                let p = value.pdfPoint
+                return [Double(p.x + origin.x), Double(p.y + origin.y)]
+            })
         case "Square", "Circle":
             if let fill = a.fillColor {
                 d["IC"] = components(fill)
@@ -77,6 +92,10 @@ enum StoreKeys {
         }
     }
 
+    private static func hasBorder(_ subtype: PDFName) -> Bool {
+        ["Square", "Circle", "Ink", "Line"].contains(subtype)
+    }
+
     /// The appearance: Palimpsest's drawing for areas, PDFKit's (the brush) for the rest.
     static func draw(_ annotation: Annotation, as shown: PDFAnnotation, in document: Document) throws -> ObjectID {
         let d = annotation.dictionary
@@ -85,7 +104,12 @@ enum StoreKeys {
             return try Appearance.drawShape(annotation, lineOpacity: d.number("PostillaOpacity") ?? 1,
                                             fillOpacity: d.number("PostillaFillOpacity") ?? 1, in: document)
         default:
-            guard let picture = StoreAnnotation.pdfKitPicture(of: shown) else {
+            // Squiggly underlines (and carets) PDFKit doesn't draw: Postilla's own drawing,
+            // which PDFKit's drawing hook doesn't reach for a picture.
+            let picture = MarkupDrawing.draws(shown)
+                ? StoreAnnotation.picture(of: shown.bounds) { _ = MarkupDrawing.draw(shown, in: $0) }
+                : StoreAnnotation.pdfKitPicture(of: shown)
+            guard let picture else {
                 throw PalimpsestError.refused("PDFKit can't draw the annotation")
             }
             return try Appearance.importing(page: 0, of: picture, into: document)
