@@ -583,6 +583,7 @@ changes to the end of the file" turns the bridge off.
 **Untitled documents** have no file to add to: their first save is PDFKit's, and later
 saves add to it.
 
+
 ## Palimpsest as the model (moving off PDFKit's writer)
 
 `FileBridge` still lets PDFKit decide what an annotation is: an edit is whatever PDFKit's
@@ -821,6 +822,65 @@ Each milestone is one PR to `main`, from its own branch.
 Size estimate: about 4,000–5,000 lines for the library (the reader and writer about
 1,800, the document layer about 1,700, page import and rewrite about 800), plus as many
 again in tests. Postilla's bridge would be about 600 lines.
+
+## Planned features
+
+Decided with the user, not built yet.
+
+### Version history (nearly free with incremental saves)
+
+Every incremental save is a complete version of the document: the original, then each
+update ending with its own `%%EOF` (7.5.6). A file saved only by Postilla, or by other
+tools that also add updates (Acrobat does; Preview usually rewrites the whole file and
+loses the history), carries its whole history. Postilla could:
+
+- **List the versions** in a file: each update's offset and its save date (the `/ModDate`
+  it set). An optional label per update could be recorded too, for example in the
+  update's /Info or in an XMP entry, so versions can be named.
+- **Show one**: the file cut at that version's `%%EOF` is a valid PDF, opened read-only.
+- **Restore one**: as a *new* update that sets every object changed since then back to
+  that version's value and frees what was added since. History stays whole, and
+  signatures stay valid (a restore is an edit, so certification rules still apply).
+  Cutting the file instead would also work but loses everything after.
+
+What ends a history: Compact File (below), a whole save through PDFKit's copy, and
+other apps that rewrite the file. A signed revision can be shown the way Acrobat's
+"view signed version" does.
+
+Undo within a session already crosses saves: saving doesn't clear the undo history, and
+the next save writes the undo as one more update.
+
+### Compact File (a user choice, never automatic)
+
+Incremental saves only grow a file. **File ▸ Compact File…** writes the open document
+anew through Palimpsest (`rewrittenData()`): only objects still in use, so old versions,
+deleted annotations and pages (and what they showed) are gone. Before it runs, it says
+that earlier versions will be lost; on a signed file it is refused (a rewrite breaks
+signatures). It should also:
+
+- keep the first string of /ID (14.4), so the file is still the same document;
+- compress streams stored uncompressed, and pack small objects into object streams with
+  a cross-reference stream (7.5.7, 7.5.8);
+- write identical streams once.
+
+The app may *suggest* it (for example once updates have grown a file by half), never do it
+on its own.
+
+### Whole saves through Palimpsest instead of PDFKit's copy
+
+Today a whole save of the open document is PDFKit's copy with Postilla's repairs, which
+brings back PDFKit's keys (`/ChoiceN` states, `/Open 1`, a /DA name, dropped /IRT). Three
+cases can move to `currentDocument(of:).rewrittenData()` now:
+
+- **Untitled documents**: their bytes are already Palimpsest's (`pdfData(ofPages:)`), but
+  only the PDFDocument is kept; keep the bytes and give the document a bridge.
+- **"Add changes to the end of the file" off**: the bridge exists; write the whole file
+  instead of the update.
+- **Damaged files**: match them on their repaired objects and save them whole, which
+  also repairs them.
+
+Files the bridge can't match need Palimpsest to own every annotation type (phase 2
+above); encrypted files need milestone 8.
 
 ## Open points for review
 
