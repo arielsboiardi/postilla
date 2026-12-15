@@ -141,12 +141,15 @@ final class Workspace: ObservableObject {
         let completion: (NSApplication.ModalResponse) -> Void = { [weak self, weak document] response in
             guard response == .OK, let url = panel.url, let document, let self else { return }
             if copy {
-                if let error = document.saveCopy(to: url) {
+                if case .failed(let error) = document.saveCopy(to: url) {
                     self.alertMessage = "The copy couldn't be saved. \(error)"
                 }
             } else {
                 // Notes it as recent and remembers the tab (documentMoved).
                 document.save(as: url)
+                if let error = document.saveError {
+                    self.alertMessage = "The document couldn't be saved. \(error)"
+                }
             }
         }
         if let window = NSApp.keyWindow {

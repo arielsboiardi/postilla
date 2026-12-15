@@ -14,6 +14,31 @@ final class FileBridgeTests: XCTestCase {
     private static let output = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().appendingPathComponent("Tests/Output")
 
+    func testAnnotationAlignmentPreservesUnlistedDistinctTypes() throws {
+        let pairs = try XCTUnwrap(FileBridge.alignPreservingUnlisted(
+            ["Square", "PostillaOpaque", "Text"], ["Square", "Text"]))
+        XCTAssertEqual(pairs.count, 3)
+        XCTAssertEqual(pairs[0].file, 0)
+        XCTAssertEqual(pairs[0].listed, 0)
+        XCTAssertEqual(pairs[1].file, 1)
+        XCTAssertNil(pairs[1].listed)
+        XCTAssertEqual(pairs[2].file, 2)
+        XCTAssertEqual(pairs[2].listed, 1)
+    }
+
+    func testAnnotationAlignmentRefusesAmbiguousUnlistedDuplicates() {
+        XCTAssertNil(FileBridge.alignPreservingUnlisted(["Square", "Square"], ["Square"]))
+    }
+
+    func testAnnotationAlignmentPreservesAnUnlistedReplacePartner() throws {
+        let pairs = try XCTUnwrap(FileBridge.alignPreservingUnlisted(["StrikeOut", "Caret"], ["Caret"]))
+        XCTAssertEqual(pairs.count, 2)
+        XCTAssertEqual(pairs[0].file, 0)
+        XCTAssertNil(pairs[0].listed)
+        XCTAssertEqual(pairs[1].file, 1)
+        XCTAssertEqual(pairs[1].listed, 0)
+    }
+
     /// A fixture opened in PDFKit, with its bridge.
     private final class Opened {
         let original: Data

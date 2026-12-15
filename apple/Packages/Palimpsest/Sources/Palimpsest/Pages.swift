@@ -132,17 +132,36 @@ public struct Page {
         return Annotation(id: id, dictionary: d)
     }
 
-    /// Replaces the page's /Annots with `ids`, where it is: in the page or in the array
-    /// object it refers to. Entries that aren't references are kept at the end.
+    /// Replaces the page's annotation references with `ids`, keeping direct entries where
+    /// they were relative to the references that remain.
     func setAnnotationIDs(_ ids: [ObjectID]) throws {
         var page = try dictionary
         let current = page["Annots"]
-        let direct = (document.resolve(current ?? .null).arrayValue ?? []).filter { $0.referenceValue == nil }
-        let array = PDFObject.array(ids.map { .reference($0) } + direct)
+        let entries = document.resolve(current ?? .null).arrayValue ?? []
+        let retained = Set(ids)
+        var directBefore: [ObjectID: [PDFObject]] = [:]
+        var pending: [PDFObject] = []
+        for entry in entries {
+            if let id = entry.referenceValue {
+                if retained.contains(id) {
+                    directBefore[id, default: []].append(contentsOf: pending)
+                    pending.removeAll(keepingCapacity: true)
+                }
+            } else {
+                pending.append(entry)
+            }
+        }
+        var rebuilt: [PDFObject] = []
+        for id in ids {
+            rebuilt.append(contentsOf: directBefore.removeValue(forKey: id) ?? [])
+            rebuilt.append(.reference(id))
+        }
+        rebuilt.append(contentsOf: pending)
+        let array = PDFObject.array(rebuilt)
         if case .reference(let arrayID)? = current, document.object(arrayID).arrayValue != nil {
             document.set(arrayID, to: array)
         } else {
-            page["Annots"] = ids.isEmpty && direct.isEmpty ? nil : array
+            page["Annots"] = ids.isEmpty && entries.isEmpty ? nil : array
             document.set(id, to: .dictionary(page))
         }
     }

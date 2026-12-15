@@ -16,10 +16,13 @@ public struct PageCorrespondence: Equatable {
     public var page: ObjectID?
     /// One entry per annotation reference in the copy's page /Annots, in order.
     public var annotations: [AnnotationCorrespondence]
+    /// Original annotations not listed by the editor; they are retained unchanged.
+    public var preservedAnnotations: [ObjectID]
 
-    public init(page: ObjectID?, annotations: [AnnotationCorrespondence]) {
+    public init(page: ObjectID?, annotations: [AnnotationCorrespondence], preservedAnnotations: [ObjectID] = []) {
         self.page = page
         self.annotations = annotations
+        self.preservedAnnotations = preservedAnnotations
     }
 }
 
@@ -44,7 +47,8 @@ extension Document {
     /// - Annotations on kept pages: unchanged ones keep their object, changed ones take the
     ///   copy's dictionary in the same object (keys the copy lacks that it can't have
     ///   changed, like /StructParent and /OC, are kept), new ones are copied in, and those
-    ///   the copy doesn't list are removed, but for popups whose note stays.
+    ///   the copy doesn't list are removed, but for popups whose note stays and explicitly
+    ///   preserved original annotations absent from the editor's list.
     /// - Form fields: a changed widget keeps its own drawings when they have one for its
     ///   new state (/AS); otherwise it takes the copy's. Its field takes the copy's value.
     ///
@@ -70,7 +74,13 @@ extension Document {
                 guard original.contains(page.number) || isTakenOutPage(page), keptPages.insert(page.number).inserted else {
                     throw PalimpsestError.refused("page \(page) isn't a page of the document, or is listed twice")
                 }
-            } else if entry.annotations.contains(where: { $0 != .new && $0 != .omitted }) {
+                let existing = try Page(document: self, id: page).annotationIDs
+                guard Set(entry.preservedAnnotations).count == entry.preservedAnnotations.count,
+                      entry.preservedAnnotations.allSatisfy(existing.contains) else {
+                    throw PalimpsestError.refused("page \(page) has preserved annotations that aren't in the document")
+                }
+            } else if !entry.preservedAnnotations.isEmpty
+                || entry.annotations.contains(where: { $0 != .new && $0 != .omitted }) {
                 throw PalimpsestError.refused("a new page can only have new annotations")
             }
             copyAnnotations.append(ids)
@@ -137,6 +147,14 @@ extension Document {
                 }
             }
             let current = try page.annotationIDs
+            for (position, id) in current.enumerated() where entry.preservedAnnotations.contains(id) && !list.contains(id) {
+                let following = current.dropFirst(position + 1).first(where: list.contains)
+                if let following, let insertion = list.firstIndex(of: following) {
+                    list.insert(id, at: insertion)
+                } else {
+                    list.append(id)
+                }
+            }
             // A popup stays with its note, listed or not.
             for id in current where !list.contains(where: { $0.number == id.number }) {
                 guard let d = object(id).dictionaryValue, d.name("Subtype") == "Popup",

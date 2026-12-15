@@ -18,9 +18,11 @@ import PDFKit
 /// - save with `save(_:)`, write the bytes it returns, and call `didSave(_:document:)`.
 ///
 /// What the bridge does:
-/// - Opening: each PDFKit page and annotation is matched to its object in the file (PDFKit
-///   lists a page's annotations in /Annots order; each pair must agree on its subtype,
-///   /Rect and /NM), and each annotation's edit version and fingerprint are kept.
+/// - Opening: each PDFKit page and indirect annotation is matched to its object in the file
+///   (PDFKit lists a page's annotations in /Annots order; each pair must agree on its
+///   subtype, /Rect and /NM). Distinct-subtype entries PDFKit omits and direct entries are
+///   kept by Palimpsest. Ambiguous matches are refused. Each matched annotation's edit
+///   version and fingerprint are kept.
 /// - Saving: an annotation changed if the app marked it edited since (its `editVersion`
 ///   differs) or, as a safety net, if anything PDFKit holds of it differs (reported in
 ///   `unrecordedChanges`). PDFKit writes the document (`Options.writeCopy`); from that copy
@@ -67,6 +69,8 @@ public final class FileBridge {
     /// objects are held, so none is freed and its address taken by a new one.
     private var pages: [ObjectIdentifier: (page: PDFPage, id: ObjectID, annotationCount: Int)] = [:]
     private var annotations: [ObjectIdentifier: Known] = [:]
+    /// File annotations PDFKit doesn't list; retained unchanged when the page is saved.
+    private var unlistedAnnotations: [ObjectIdentifier: [ObjectID]] = [:]
     /// Pages a save took out, which the file keeps outside its page tree: one that comes
     /// back (its deletion undone) is the file's page again, with its annotations (theirs
     /// stay in `annotations`).
@@ -120,6 +124,7 @@ public final class FileBridge {
             var id: ObjectID?
             /// `owned`: a stand-in of the store's.
             var annotations: [(type: String?, correspondence: AnnotationCorrespondence, owned: Bool)]
+            var preservedAnnotations: [ObjectID]
         }
         var pages: [Page]
     }
@@ -174,7 +179,9 @@ public final class FileBridge {
                     let isChanged = changed.contains(ObjectIdentifier(annotation))
                         || Self.fieldName(of: annotation).map(changedFields.contains) == true
                     return (annotation.type, isChanged ? .changed(original.id) : .unchanged(original.id), false)
-                })
+                },
+                preservedAnnotations: page.flatMap { unlistedAnnotations[ObjectIdentifier($0)] } ?? []
+            )
         })
     }
 
@@ -323,7 +330,8 @@ public final class FileBridge {
                     result[position] = .new
                 }
             }
-            return PageCorrespondence(page: planned.id, annotations: result.map { $0 ?? .new })
+            return PageCorrespondence(page: planned.id, annotations: result.map { $0 ?? .new },
+                                      preservedAnnotations: planned.preservedAnnotations)
         }
     }
 
@@ -407,9 +415,10 @@ public final class FileBridge {
     }
 
     private func match(_ pdf: PDFDocument) throws {
-        let before = (pages: pages, annotations: annotations)
+        let before = (pages: pages, annotations: annotations, unlistedAnnotations: unlistedAnnotations)
         pages = [:]
         annotations = [:]
+        unlistedAnnotations = [:]
         let file = try store?.document ?? Palimpsest.Document(data: data)
         if file.isEncrypted { throw Unmatched.encrypted }
         let ids = try file.pageIDs
@@ -426,13 +435,12 @@ public final class FileBridge {
             // The store's annotations are paired by the store.
             let annotationIDs = allIDs.filter { store?.isStandIn($0) != true }
             let listed = page.annotations.filter { !($0 is StoreAnnotation) }
-            // Every entry of /Annots must be a reference PDFKit lists, in order; but for
-            // popups of notes on the page (PDFKit doesn't list a popup it wrote itself for
-            // a note made in this session).
-            let entries = file.value("Annots", in: try filePage.dictionary)?.arrayValue?.count ?? 0
-            guard entries == allIDs.count else { throw Unmatched.annotations(page: index) }
+            // Reference entries must match PDFKit's list in order. Direct entries have no
+            // object identity and remain in the Palimpsest document, outside this pairing.
             let types = annotationIDs.map { file.object($0).dictionaryValue?.name("Subtype")?.string }
-            guard let pairs = Self.align(types, listed.map(\.type)) else { throw Unmatched.annotations(page: index) }
+            guard let pairs = Self.alignPreservingUnlisted(types, listed.map(\.type)) else {
+                throw Unmatched.annotations(page: index)
+            }
             for (position, listedIndex) in pairs {
                 if let position, let listedIndex {
                     let annotation = listed[listedIndex]
@@ -451,10 +459,15 @@ public final class FileBridge {
                                                                       version: annotation.editVersion,
                                                                       fingerprint: Self.fingerprint(annotation))
                 } else if let position {
-                    // A popup in the file PDFKit doesn't list: it must belong to a note here.
-                    guard let parent = file.object(annotationIDs[position]).dictionaryValue?.reference("Parent"),
-                          allIDs.contains(where: { $0.number == parent.number }) else {
-                        throw Unmatched.annotations(page: index)
+                    let id = annotationIDs[position]
+                    if file.object(id).dictionaryValue?.name("Subtype") == "Popup" {
+                        // A popup in the file PDFKit doesn't list: it must belong to a note here.
+                        guard let parent = file.object(id).dictionaryValue?.reference("Parent"),
+                              allIDs.contains(where: { $0.number == parent.number }) else {
+                            throw Unmatched.annotations(page: index)
+                        }
+                    } else {
+                        unlistedAnnotations[ObjectIdentifier(page), default: []].append(id)
                     }
                 }
             }
@@ -464,7 +477,10 @@ public final class FileBridge {
         let shown = Set((0..<pdf.pageCount).compactMap { pdf.page(at: $0).map(ObjectIdentifier.init) })
         for (key, old) in before.pages where !shown.contains(key) {
             let hasWidgets = (try? Palimpsest.Page(document: file, id: old.id).annotations.contains { $0.subtype == "Widget" }) ?? true
-            if file.isTakenOutPage(old.id), !hasWidgets { takenOut[key] = (old.page, old.id) }
+            if file.isTakenOutPage(old.id), !hasWidgets {
+                takenOut[key] = (old.page, old.id)
+                unlistedAnnotations[key] = before.unlistedAnnotations[key]
+            }
         }
         for key in shown { takenOut[key] = nil }
         takenOut = takenOut.filter { file.isTakenOutPage($0.value.id) }
@@ -596,6 +612,32 @@ public final class FileBridge {
                 pairs.append((i, nil)); i += 1
             } else if k < listed.count, listed[k] == "Popup" {
                 pairs.append((nil, k)); k += 1
+            } else {
+                return nil
+            }
+        }
+        return pairs
+    }
+
+    /// Like `align`, but permits a file-only non-popup annotation when its subtype cannot
+    /// belong to any PDFKit-listed annotation. Ambiguous same-subtype omissions still fail.
+    static func alignPreservingUnlisted(_ file: [String?], _ listed: [String?]) -> [(file: Int?, listed: Int?)]? {
+        var pairs: [(file: Int?, listed: Int?)] = []
+        var i = 0, k = 0
+        while i < file.count || k < listed.count {
+            if i < file.count, k < listed.count, file[i] == listed[k] {
+                pairs.append((i, k)); i += 1; k += 1
+            } else if i < file.count, file[i] == "Popup" {
+                pairs.append((i, nil)); i += 1
+            } else if k < listed.count, listed[k] == "Popup" {
+                pairs.append((nil, k)); k += 1
+            } else if i < file.count, k == listed.count {
+                guard !listed.contains(file[i]) else { return nil }
+                pairs.append((i, nil)); i += 1
+            } else if i < file.count, k < listed.count,
+                      !listed.dropFirst(k + 1).contains(file[i]),
+                      file.dropFirst(i + 1).contains(listed[k]) {
+                pairs.append((i, nil)); i += 1
             } else {
                 return nil
             }

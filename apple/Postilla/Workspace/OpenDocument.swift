@@ -315,7 +315,12 @@ final class OpenDocument: ObservableObject, Identifiable {
         panel.directoryURL = url?.deletingLastPathComponent()
         panel.nameFieldStringValue = title + " copy.pdf"
         guard panel.runModal() == .OK, let copyURL = panel.url else { return false }
-        if let error = saveCopy(to: copyURL) {
+        switch saveCopy(to: copyURL) {
+        case .saved:
+            return true
+        case .cancelled:
+            return false
+        case .failed(let error):
             let alert = NSAlert()
             alert.alertStyle = .warning
             alert.messageText = "The copy couldn't be saved."
@@ -323,7 +328,6 @@ final class OpenDocument: ObservableObject, Identifiable {
             alert.runModal()
             return false
         }
-        return true
     }
 
     private func signatureAlert(message: String, buttons: [String]) -> NSAlert {
@@ -350,9 +354,9 @@ final class OpenDocument: ObservableObject, Identifiable {
                 + "would remove its signatures. Save a Copy keeps your changes in another file."
             return
         }
-        if let why = saved.whyWhole, editor.store != nil {
-            saveError = "The changes can't be added to the end of the file (\(why)). Save a Copy keeps them in "
-                + "another file; turning off “Edit annotations without PDFKit” and opening the file again lets it be saved whole."
+        if let why = saved.whyWhole {
+            saveError = "The changes can't be added to the end of the file (\(why)). "
+                + "The original was not overwritten. Save a Copy can write a new file, but may change untouched content."
             return
         }
         let data = saved.data
@@ -376,10 +380,11 @@ final class OpenDocument: ObservableObject, Identifiable {
     /// end (see `FileBridge`), or else PDFKit's copy of it, written anew (`whyWhole` says
     /// why, unless the setting asks for that). nil if PDFKit can't write it.
     private func fileData() -> FileBridge.Saved? {
-        guard ReadingSettings.savesUpdates, url != nil, let bridge else {
+        let wantsUpdate = ReadingSettings.savesUpdates || editor.store != nil
+        guard wantsUpdate, url != nil, let bridge else {
             guard let copy = ReplaceLinks.standardData(of: editor.document) else { return nil }
             // A file Postilla couldn't add to says why.
-            let why = ReadingSettings.savesUpdates && url != nil ? bridgeProblem ?? "the file couldn't be matched" : nil
+            let why = wantsUpdate && url != nil ? bridgeProblem ?? "the file couldn't be matched" : nil
             return FileBridge.Saved(data: copy, incremental: false, whyWhole: why)
         }
         return bridge.save(editor.document)
@@ -425,16 +430,35 @@ final class OpenDocument: ObservableObject, Identifiable {
         }
     }
 
+    private static func isSameFile(_ first: URL, as second: URL) -> Bool {
+        if first.standardizedFileURL.resolvingSymlinksInPath() == second.standardizedFileURL.resolvingSymlinksInPath() {
+            return true
+        }
+        let manager = FileManager.default
+        guard let firstAttributes = try? manager.attributesOfItem(atPath: first.path),
+              let secondAttributes = try? manager.attributesOfItem(atPath: second.path),
+              let firstDevice = firstAttributes[.systemNumber] as? NSNumber,
+              let secondDevice = secondAttributes[.systemNumber] as? NSNumber,
+              let firstNumber = firstAttributes[.systemFileNumber] as? NSNumber,
+              let secondNumber = secondAttributes[.systemFileNumber] as? NSNumber else {
+            return false
+        }
+        return firstDevice == secondDevice && firstNumber == secondNumber
+    }
+
     /// File ▸ Save As…: writes the document to `newURL`, which it then belongs to (later
     /// saves go there; the old file is left as it was).
     func save(as newURL: URL) {
-        if let url, newURL.standardizedFileURL == url.standardizedFileURL { return writeChanges(force: true) }
+        if let url, Self.isSameFile(newURL, as: url) {
+            return writeChanges(force: true)
+        }
         guard let saved = fileData() else {
             saveError = "The document couldn't be converted to PDF data."
             return
         }
-        if let why = saved.whyWhole, editor.store != nil {
-            saveError = "The changes can't be added to the end of the file (\(why)). Save a Copy keeps them in another file."
+        if let why = saved.whyWhole {
+            saveError = "The changes can't be added to the end of the file (\(why)). "
+                + "Save a Copy can write a new file, but may change untouched content."
             return
         }
         do {
@@ -461,17 +485,35 @@ final class OpenDocument: ObservableObject, Identifiable {
         onMoved?(self)
     }
 
+    enum CopyResult {
+        case saved, cancelled, failed(String)
+    }
+
     /// File ▸ Save a Copy…: writes the document to `copyURL`. It stays with its own
-    /// file, unsaved changes included. Returns an error message if that failed.
-    func saveCopy(to copyURL: URL) -> String? {
+    /// file, unsaved changes included.
+    func saveCopy(to copyURL: URL) -> CopyResult {
+        if let url, Self.isSameFile(copyURL, as: url) {
+            return .failed("Choose a different file for the copy.")
+        }
         guard let saved = fileData() else {
-            return "The document couldn't be converted to PDF data."
+            return .failed("The document couldn't be converted to PDF data.")
+        }
+        if url != nil, !saved.incremental {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "Save a rewritten copy?"
+            alert.informativeText = "The copy will be written anew and may change or lose content you didn't edit."
+                + (protectsSignatures ? " Its digital signatures will no longer be valid." : "")
+                + " The original file will not be changed."
+            alert.addButton(withTitle: "Save Copy")
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return .cancelled }
         }
         do {
             try Self.write(saved.data, to: copyURL)
-            return nil
+            return .saved
         } catch {
-            return error.localizedDescription
+            return .failed(error.localizedDescription)
         }
     }
 

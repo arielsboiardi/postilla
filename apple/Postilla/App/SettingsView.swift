@@ -32,7 +32,7 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Toggle("Add changes to the end of the file", isOn: $savesUpdates)
                     Text(savesUpdates
-                         ? "Saving keeps the file as it was and adds your changes after it, so what you didn't change is never written again. Encrypted PDFs are saved whole."
+                         ? "Saving keeps the file as it was and adds your changes after it, so what you didn't change is never written again. If that isn't possible, the original isn't overwritten."
                          : "Saving writes the whole file anew.")
                         .font(.callout)
                         .foregroundStyle(.secondary)

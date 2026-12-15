@@ -17,7 +17,7 @@ The Mac app saves through Palimpsest, behind a setting that is on by default. En
 | Licence | GPLv3, like Postilla. Contributions come under Postilla's CLA. Each file carries an `SPDX-License-Identifier: GPL-3.0-or-later` line. |
 | Dependencies | Foundation, plus Apple's Compression framework for Flate. No PDFium, MuPDF or QPDF. |
 | v1 includes | reading every non-encrypted file layout, incremental writes, annotations, fill-only form fields, page edits, full rewrite |
-| v1 leaves out | encrypted files (Palimpsest refuses them, and Postilla saves them the old way) |
+| v1 leaves out | encrypted files (Palimpsest refuses them; Postilla offers a rewritten copy) |
 
 ## What is built
 
@@ -110,9 +110,9 @@ Not goals (v1 or later):
 v1 limits:
 
 - **Encrypted files** (a trailer with /Encrypt) open read-only. Palimpsest throws
-  `PalimpsestError.encrypted` from any write, and Postilla saves them through PDFKit with
-  its present repairs. Adding encryption (RC4 and AES, security handlers R2–R6, empty
-  user password) is milestone 8.
+  `PalimpsestError.encrypted` from any write. With incremental saving enabled, Postilla
+  leaves the original intact and offers a warned PDFKit copy. Adding encryption (RC4 and
+  AES, security handlers R2–R6, empty user password) is milestone 8.
 - **Free object numbers** are never reused: new objects are numbered from the trailer's
   /Size. This is allowed, and the file grows only by the size of a few entries.
 - **Flate is the only filter Palimpsest decodes**, with PNG and TIFF predictors. Only
@@ -527,8 +527,10 @@ pair must agree on subtype, /Rect (PDFKit shows note icons 24 points wide, so fo
 the top left corner) and /NM. It keeps each annotation's edit version and a fingerprint:
 every key PDFKit holds for it, described by content (colours as components, actions and
 destinations by what they point to, ink strokes by every point), never by address. A
-file that can't be matched object for object (encrypted, damaged, or with an annotation
-written into /Annots directly) gets no bridge.
+encrypted or damaged file gets no bridge. Direct entries in /Annots that PDFKit omits
+are kept by Palimpsest, in place relative to the references that remain, rather than
+mistaken for removed annotations. Indirect annotations of a distinct subtype that PDFKit
+omits are also kept; ambiguous same-subtype mismatches are refused rather than guessed.
 
 **What changed.** An annotation changed if its edit version did (the app said so), or,
 as a safety net, if its fingerprint did; the second is saved all the same and reported
