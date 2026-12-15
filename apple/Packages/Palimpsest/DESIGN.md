@@ -531,6 +531,8 @@ encrypted or damaged file gets no bridge. Direct entries in /Annots that PDFKit 
 are kept by Palimpsest, in place relative to the references that remain, rather than
 mistaken for removed annotations. Indirect annotations of a distinct subtype that PDFKit
 omits are also kept; ambiguous same-subtype mismatches are refused rather than guessed.
+An unlisted popup whose parent isn't among the page's annotations is kept with its
+original parent instead of being rejected.
 
 **What changed.** An annotation changed if its edit version did (the app said so), or,
 as a safety net, if its fingerprint did; the second is saved all the same and reported

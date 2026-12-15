@@ -39,6 +39,45 @@ final class FileBridgeTests: XCTestCase {
         XCTAssertEqual(pairs[1].listed, 0)
     }
 
+    func testUnlistedPopupsWithParentsOutsidePageArePreserved() throws {
+        let source = try Data(contentsOf: Self.fixtures.appendingPathComponent("classic.pdf"))
+        let file = try Palimpsest.Document(data: source)
+        let page = try file.page(at: 0)
+        let parent = file.add(.dictionary([
+            "Type": .name("Annot"), "Subtype": .name("Highlight"),
+            "Rect": .rect(CGRect(x: 10, y: 10, width: 30, height: 10)),
+        ]))
+        let popup = try page.addAnnotation([
+            "Type": .name("Annot"), "Subtype": .name("Popup"),
+            "Rect": .rect(CGRect(x: 500, y: 500, width: 100, height: 80)),
+            "Parent": .reference(parent),
+        ])
+        let original = try file.savedData()
+        let pdf = try XCTUnwrap(PDFDocument(data: original))
+        let pdfPage = try XCTUnwrap(pdf.page(at: 0))
+        for annotation in pdfPage.annotations where annotation.type == "Popup"
+            && annotation.bounds == CGRect(x: 500, y: 500, width: 100, height: 80) {
+            pdfPage.removeAnnotation(annotation)
+        }
+        let bridge = try FileBridge(data: original, document: pdf)
+        var previous = original
+        for index in 0..<2 {
+            let note = PDFAnnotation(bounds: CGRect(x: 150 + CGFloat(index) * 40, y: 300, width: 20, height: 20),
+                                     forType: .text, withProperties: nil)
+            note.contents = "New note"
+            pdfPage.addAnnotation(note)
+            let saved = try XCTUnwrap(bridge.save(pdf))
+            XCTAssertTrue(saved.incremental, saved.whyWhole ?? "")
+            XCTAssertEqual(saved.data.prefix(previous.count), previous)
+            let back = try Palimpsest.Document(data: saved.data)
+            XCTAssertTrue(try back.page(at: 0).annotationIDs.contains(popup))
+            XCTAssertEqual(back.object(popup), file.object(popup))
+            XCTAssertEqual(back.object(parent), file.object(parent))
+            try bridge.didSave(saved.data, document: pdf)
+            previous = saved.data
+        }
+    }
+
     /// A fixture opened in PDFKit, with its bridge.
     private final class Opened {
         let original: Data

@@ -461,14 +461,15 @@ public final class FileBridge {
                 } else if let position {
                     let id = annotationIDs[position]
                     if file.object(id).dictionaryValue?.name("Subtype") == "Popup" {
-                        // A popup in the file PDFKit doesn't list: it must belong to a note here.
-                        guard let parent = file.object(id).dictionaryValue?.reference("Parent"),
-                              allIDs.contains(where: { $0.number == parent.number }) else {
-                            throw Unmatched.annotations(page: index)
+                        // Popups belonging to a listed annotation follow that annotation's
+                        // deletion. Other popups remain file-owned, even if their parent
+                        // is absent from the page's annotation list.
+                        if let parent = file.object(id).dictionaryValue?.reference("Parent"),
+                           allIDs.contains(where: { $0 == parent }) {
+                            continue
                         }
-                    } else {
-                        unlistedAnnotations[ObjectIdentifier(page), default: []].append(id)
                     }
+                    unlistedAnnotations[ObjectIdentifier(page), default: []].append(id)
                 }
             }
         }
