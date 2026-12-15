@@ -527,10 +527,10 @@ pair must agree on subtype, /Rect (PDFKit shows note icons 24 points wide, so fo
 the top left corner) and /NM. It keeps each annotation's edit version and a fingerprint:
 every key PDFKit holds for it, described by content (colours as components, actions and
 destinations by what they point to, ink strokes by every point), never by address. A
-encrypted or damaged file gets no bridge. Direct entries in /Annots that PDFKit omits
-are kept by Palimpsest, in place relative to the references that remain, rather than
-mistaken for removed annotations. Indirect annotations of a distinct subtype that PDFKit
-omits are also kept; ambiguous same-subtype mismatches are refused rather than guessed.
+encrypted or damaged file gets no bridge. Direct entries in /Annots are refused because
+PDFKit may list them without an indirect object identity. Indirect annotations of a
+distinct subtype that PDFKit omits are kept; ambiguous same-subtype mismatches are
+refused rather than guessed.
 An unlisted popup whose parent isn't among the page's annotations is kept with its
 original parent instead of being rejected.
 

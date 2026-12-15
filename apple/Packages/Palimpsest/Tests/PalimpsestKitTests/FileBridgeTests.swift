@@ -28,6 +28,7 @@ final class FileBridgeTests: XCTestCase {
 
     func testAnnotationAlignmentRefusesAmbiguousUnlistedDuplicates() {
         XCTAssertNil(FileBridge.alignPreservingUnlisted(["Square", "Square"], ["Square"]))
+        XCTAssertNil(FileBridge.alignPreservingUnlisted(["Square", "Square", "Text"], ["Square", "Text"]))
     }
 
     func testAnnotationAlignmentPreservesAnUnlistedReplacePartner() throws {

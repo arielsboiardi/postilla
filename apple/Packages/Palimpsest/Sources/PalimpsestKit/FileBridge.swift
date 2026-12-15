@@ -18,11 +18,10 @@ import PDFKit
 /// - save with `save(_:)`, write the bytes it returns, and call `didSave(_:document:)`.
 ///
 /// What the bridge does:
-/// - Opening: each PDFKit page and indirect annotation is matched to its object in the file
+/// - Opening: each PDFKit page and annotation is matched to its object in the file
 ///   (PDFKit lists a page's annotations in /Annots order; each pair must agree on its
-///   subtype, /Rect and /NM). Distinct-subtype entries PDFKit omits and direct entries are
-///   kept by Palimpsest. Ambiguous matches are refused. Each matched annotation's edit
-///   version and fingerprint are kept.
+///   subtype, /Rect and /NM). Distinct-subtype entries PDFKit omits are kept by Palimpsest.
+///   Ambiguous matches and direct entries are refused.
 /// - Saving: an annotation changed if the app marked it edited since (its `editVersion`
 ///   differs) or, as a safety net, if anything PDFKit holds of it differs (reported in
 ///   `unrecordedChanges`). PDFKit writes the document (`Options.writeCopy`); from that copy
@@ -435,8 +434,10 @@ public final class FileBridge {
             // The store's annotations are paired by the store.
             let annotationIDs = allIDs.filter { store?.isStandIn($0) != true }
             let listed = page.annotations.filter { !($0 is StoreAnnotation) }
-            // Reference entries must match PDFKit's list in order. Direct entries have no
-            // object identity and remain in the Palimpsest document, outside this pairing.
+            // Direct entries have no indirect object identity. PDFKit may list them, so
+            // don't pair them with unrelated references or treat them as new annotations.
+            let entries = file.value("Annots", in: try filePage.dictionary)?.arrayValue?.count ?? 0
+            guard entries == allIDs.count else { throw Unmatched.annotations(page: index) }
             let types = annotationIDs.map { file.object($0).dictionaryValue?.name("Subtype")?.string }
             guard let pairs = Self.alignPreservingUnlisted(types, listed.map(\.type)) else {
                 throw Unmatched.annotations(page: index)
@@ -636,7 +637,7 @@ public final class FileBridge {
                 guard !listed.contains(file[i]) else { return nil }
                 pairs.append((i, nil)); i += 1
             } else if i < file.count, k < listed.count,
-                      !listed.dropFirst(k + 1).contains(file[i]),
+                      !listed.contains(file[i]),
                       file.dropFirst(i + 1).contains(listed[k]) {
                 pairs.append((i, nil)); i += 1
             } else {

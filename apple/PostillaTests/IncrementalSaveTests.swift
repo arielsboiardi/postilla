@@ -376,16 +376,11 @@ final class IncrementalSaveTests: XCTestCase {
     }
 
 
-    /// Direct entries and unsupported indirect annotations survive edits to other annotations.
-    func testDirectAndUnlistedAnnotationsArePreserved() throws {
+    /// Direct annotations cannot yet be identified safely, so the file is not overwritten.
+    func testDirectAnnotationsAreNotOverwritten() throws {
         let original = try Data(contentsOf: SaveIntegrityTests.data.appendingPathComponent("readme-example.pdf"))
         let file = try Palimpsest.Document(data: original)
         let page = try file.page(at: 0)
-        let opaqueID = try page.addAnnotation([
-            "Type": .name("Annot"), "Subtype": .name("PostillaOpaque"),
-            "Rect": .array([.integer(20), .integer(20), .integer(60), .integer(60)]),
-        ])
-        let opaque = file.object(opaqueID)
         var d = try page.dictionary
         let direct: PDFObject = .dictionary(["Type": .name("Annot"), "Subtype": .name("Square"),
                                              "Rect": .array([.integer(10), .integer(10), .integer(50), .integer(50)])])
@@ -396,24 +391,8 @@ final class IncrementalSaveTests: XCTestCase {
         let data = try file.savedData()
 
         let pdf = try XCTUnwrap(PDFDocument(data: data))
-        let bridge = try FileBridge(data: data, document: pdf, options: .postilla)
-        func annotationEntries(_ bytes: Data) throws -> [PDFObject] {
-            let document = try Palimpsest.Document(data: bytes)
-            return try XCTUnwrap(document.resolve(try document.page(at: 0).dictionary["Annots"] ?? .null).arrayValue)
-        }
-        let entriesBefore = try annotationEntries(data)
-        let note = PDFAnnotation(bounds: CGRect(x: 100, y: 100, width: 20, height: 20), forType: .text, withProperties: nil)
-        note.contents = "Added beside a direct annotation"
-        try XCTUnwrap(pdf.page(at: 0)).addAnnotation(note)
-        let saved = try XCTUnwrap(bridge.save(pdf))
-        XCTAssertTrue(saved.incremental, saved.whyWhole ?? "")
-        XCTAssertEqual(saved.data.prefix(data.count), data)
-        let entriesAfter = try annotationEntries(saved.data)
-        XCTAssertEqual(Array(entriesAfter.prefix(entriesBefore.count)), entriesBefore)
-        let savedDocument = try Palimpsest.Document(data: saved.data)
-        XCTAssertEqual(savedDocument.object(opaqueID), opaque)
-        XCTAssertTrue(try savedDocument.page(at: 0).annotationIDs.contains(opaqueID))
-        try bridge.didSave(saved.data, document: pdf)
+        _ = EditorState(document: pdf)
+        XCTAssertThrowsError(try FileBridge(data: data, document: pdf, options: .postilla))
 
         #if os(macOS)
         let defaults = UserDefaults.standard
@@ -436,9 +415,51 @@ final class IncrementalSaveTests: XCTestCase {
         let opened = try OpenDocument(url: url, scopedAccess: false)
         defer { opened.close() }
         opened.editor.addNote(at: CGPoint(x: 100, y: 100), on: try XCTUnwrap(opened.editor.document.page(at: 0)))
+        opened.save(as: url)
+        XCTAssertNotNil(opened.saveError)
+        XCTAssertTrue(opened.hasUnsavedChanges)
         if case .failed(_) = opened.saveCopy(to: url) {} else { XCTFail("A copy must not overwrite the original") }
         XCTAssertEqual(try Data(contentsOf: url), data)
         #endif
+    }
+
+    func testUnlistedPopupWithParentOutsidePageIsPreserved() throws {
+        let original = try Data(contentsOf: SaveIntegrityTests.data.appendingPathComponent("readme-example.pdf"))
+        let file = try Palimpsest.Document(data: original)
+        let parent = file.add(.dictionary([
+            "Type": .name("Annot"), "Subtype": .name("Highlight"),
+            "Rect": .rect(CGRect(x: 10, y: 10, width: 30, height: 10)),
+        ]))
+        let popup = try file.page(at: 0).addAnnotation([
+            "Type": .name("Annot"), "Subtype": .name("Popup"),
+            "Rect": .rect(CGRect(x: 500, y: 500, width: 100, height: 80)),
+            "Parent": .reference(parent),
+        ])
+        let data = try file.savedData()
+        let pdf = try XCTUnwrap(PDFDocument(data: data))
+        let page = try XCTUnwrap(pdf.page(at: 0))
+        for annotation in page.annotations where annotation.type == "Popup"
+            && annotation.bounds == CGRect(x: 500, y: 500, width: 100, height: 80) {
+            page.removeAnnotation(annotation)
+        }
+        _ = EditorState(document: pdf)
+        let bridge = try FileBridge(data: data, document: pdf, options: .postilla)
+        var previous = data
+        for index in 0..<2 {
+            let note = PDFAnnotation(bounds: CGRect(x: 150 + CGFloat(index) * 40, y: 300, width: 20, height: 20),
+                                     forType: .text, withProperties: nil)
+            note.contents = "New note"
+            page.addAnnotation(note)
+            let saved = try XCTUnwrap(bridge.save(pdf))
+            XCTAssertTrue(saved.incremental, saved.whyWhole ?? "")
+            XCTAssertEqual(saved.data.prefix(previous.count), previous)
+            let back = try Palimpsest.Document(data: saved.data)
+            XCTAssertTrue(try back.page(at: 0).annotationIDs.contains(popup))
+            XCTAssertEqual(back.object(popup), file.object(popup))
+            XCTAssertEqual(back.object(parent), file.object(parent))
+            try bridge.didSave(saved.data, document: pdf)
+            previous = saved.data
+        }
     }
 
     // MARK: Helpers
