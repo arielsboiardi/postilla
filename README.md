@@ -63,6 +63,9 @@
 - **Follows the file.** A PDF changed by another app (a LaTeX build, say) is read again; if
   you have unsaved changes too, Postilla asks which version to keep. Digitally signed PDFs
   are never rewritten behind your back.
+- **Your file, kept as it was.** On the Mac, saving adds your changes after the file's own
+  bytes, as the PDF standard allows, instead of writing the file anew: what you didn't
+  change stays byte for byte, and signatures stay valid for what they signed.
 
 ## Features
 
@@ -111,12 +114,13 @@ Shortcuts: ⇧⌘A annotate mode, ⌃⌘1–9 tools, ⌘F search, ⌃⌘S sideba
 ## How it compares
 
 Postilla (the Apple app and the Windows and Linux app) next to other PDF annotators.
-✅ yes · ◐ partly · — no · paid: only with a paid version or subscription. Other apps as
-of December 2026, free versions; corrections are welcome.
+✅ yes · ◐ partly · — no · paid: only with a paid version or subscription · ? not known.
+Other apps as of December 2026, free versions; corrections are welcome.
 
 | Feature                                   | Postilla | Preview | Acrobat Reader | PDF Expert | Foxit PDF Reader | Skim | Okular | Xournal++ |
 | ----------------------------------------- | :------: | :-----: | :------------: | :--------: | :--------------: | :--: | :----: | :-------: |
 | Saves standard PDF annotations¹           |    ✅    |   ✅    |       ✅       |     ✅     |        ✅        |  ◐   |   ✅   |     —     |
+| Saves only the changes, after the file⁴   |    ◐     |    —    |       ✅       |     ?      |        ?         |  —   |   ?    |     —     |
 | Highlight, underline, strikethrough       |    ✅    |   ✅    |       ✅       |    paid    |        ✅        |  ✅  |   ✅   |    ✅     |
 | Squiggly underline                        |    ✅    |    —    |       ✅       |    paid    |        ✅        |  ✅  |   ✅   |     —     |
 | Insert and replace text (proofreading)    |    ✅    |    —    |       ✅       |     —      |        ✅        |  —   |   —    |     —     |
@@ -165,6 +169,12 @@ editing text may come later.
 
 ³ On Mac, Windows and Linux: not yet on iPad or iPhone.
 
+⁴ An incremental update (ISO 32000): the file's bytes are kept and the changes added after
+them, so nothing else in the file is touched and a signed file keeps valid signatures.
+**Postilla** does this on the Mac (see [Saving](#saving)); on Windows and Linux it still
+writes the whole file. **Preview** writes the whole file anew. **Skim** and **Xournal++**
+don't write annotations into the file itself (see ¹).
+
 ## Build
 
 Requires Xcode 16 or newer. Targets macOS 15+ and iOS 18+.
@@ -192,33 +202,41 @@ there is written into the project file.
 | `apple/Postilla/Views/` | `AnnotatingPDFView` (mouse/touch input), sidebar, toolbar, inspector |
 | `apple/Postilla/Workspace/` | Home screen, tabs, recent files |
 | `apple/Postilla/Support/` | Cross-platform type aliases and helpers |
+| `apple/Packages/Palimpsest/` | Palimpsest, Postilla's own library for saving PDFs as updates — see its [design](apple/Packages/Palimpsest/DESIGN.md) |
 | `apple/Config/` | Info.plist, entitlements, signing settings |
 | `desktop/` | The Windows and Linux app (Qt Quick, C++, MuPDF) — see its [README](desktop/README.md) |
 
-## Saving on macOS 26 and earlier
+## Saving
 
-The Apple app saves through PDFKit. From macOS 27 PDFKit keeps a file as it was and writes
-only what changed. Before that it writes the whole file anew: it draws every page again
-(fonts are embedded anew; the page looks the same) and writes every annotation anew,
-dropping the file's named destinations on the way. Postilla gives each link, before such a
-save, the destination its file gives it, so links keep working; links into the file by
-name from elsewhere (`paper.pdf#chapter-two`) don't. Postilla targets mainly newer systems
-and leaves the rest as it is: before macOS 27 the tests compare a save with its file by
-what a reader sees, not object by object. Saving through a PDF library that updates a file
-in place (as ISO 32000 allows: the original bytes kept, the changes added after them)
-would keep it on every version, and bring more:
+The Apple app saves through **Palimpsest**, Postilla's own PDF library (Swift, GPLv3, in
+`apple/Packages/Palimpsest`; no PDFium, MuPDF or qpdf). A save is an incremental update, as
+ISO 32000 allows: the file's original bytes are kept as they were, and only the objects that
+changed are written after them. PDFKit still shows the document and makes the edits;
+Palimpsest takes from PDFKit's copy only what changed and adds it to the file. So:
 
-- annotating digitally signed PDFs without breaking their signatures (as Acrobat adds
-  comments: an update after the signed bytes), where Postilla now leaves them alone;
-- keeping what PDFKit doesn't know: tagged structure (accessibility), optional content,
-  XMP metadata, embedded files, PDF/A conformance;
-- links into the file by name kept, and the standard keys PDFKit doesn't write (a
-  Replace's /IRT, a caret's /NM) written without editing PDFKit's output;
-- faster saves of large files, and saves that sync services copy quickly: only the
-  changes are written, at the end of the file.
+- what PDFKit doesn't know stays in the file: tagged structure (accessibility), optional
+  content, XMP metadata, embedded files, named destinations (links into the file by name,
+  `paper.pdf#chapter-two`, keep working);
+- digitally signed PDFs can be annotated as Acrobat does it: the update comes after the
+  signed bytes, which the signatures still cover. Postilla asks before saving one, and never
+  writes one anew;
+- saves of large files are fast: only what changed is written, at the end of the file;
+- the saves of one session are merged into a single update when the document closes, so
+  autosave doesn't leave a trail of small updates behind.
 
-MuPDF, which the Windows and Linux app uses, PDFium and qpdf are the candidates. That's for
-later.
+Settings ▸ "Add changes to the end of the file" (on by default) turns this off. Encrypted
+PDFs are still saved whole, through PDFKit, and so is a file whose changes can't be
+written as an update; a bar says why the first time. A whole save through PDFKit writes
+the file anew, and before macOS 27 it also drops the file's named destinations; Postilla
+gives each link its destination first, so links within the file keep working.
+
+**Trial: "Edit annotations without PDFKit".** With this setting (off by default, for files
+opened after turning it on), the annotations Postilla makes (highlights, underlines,
+strikeouts, carets, notes, text boxes, stamps, areas, lines and drawings) are kept and
+changed by Palimpsest itself, and PDFKit only shows them: what PDFKit doesn't keep in an
+annotation stays as the file has it.
+
+The Windows and Linux app saves through MuPDF, which writes the whole file.
 
 ## License
 
