@@ -35,6 +35,9 @@ ListView {
     readonly property real maxZoom: 6.0
     /// Space kept clear above the first page for the tab bar and floating toolbar.
     property real chromeInset: 0
+    /// How much further down the toolbar reaches with a mode open, over the pages. They
+    /// stay where they are when it opens, but can be scrolled down clear of it.
+    property real extraTopScroll: 0
     /// Space kept clear on the left for the sidebar; pages centre in the rest.
     property real leftInset: 0
     /// "hand", "select" or an annotation tool.
@@ -187,7 +190,7 @@ ListView {
 
     model: pageCount > 0 ? Math.ceil((pageCount + coverOffset) / columns) : 0
     spacing: Theme.pageSpacing
-    topMargin: chromeInset + Theme.pageSpacing
+    topMargin: chromeInset + extraTopScroll + Theme.pageSpacing
     bottomMargin: Theme.pageSpacing * 2
     contentWidth: Math.max(width, leftInset + columns * document.maxPageWidth * zoom
                                   + (columns - 1) * gutter + 2 * Theme.islandMargin)
@@ -3129,7 +3132,7 @@ ListView {
             zoom = renderZoom = fitWidthZoom()
         forceLayout()
         // positionViewAtBeginning() ignores topMargin here; set it directly.
-        contentY = originY - topMargin
+        contentY = originY - topMargin + extraTopScroll
         contentX = 0
     }
 

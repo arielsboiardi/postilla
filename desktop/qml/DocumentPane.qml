@@ -156,6 +156,10 @@ Item {
         document: pane.document
         visible: pane.ready
         chromeInset: pane.topInset + topBar.height
+        // With a mode open the format bar's room is always there, so that pages scrolled
+        // into it don't jump as tools change.
+        extraTopScroll: topBar.openModeReach
+                        + (pane.mode !== "view" || formatBar.shown ? 6 + formatBar.height : 0)
         leftInset: pane.sidebarSpace
         tool: pane.tool
         signing: pane.mode === "sign"

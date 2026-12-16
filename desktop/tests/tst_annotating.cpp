@@ -64,6 +64,7 @@ private slots:
     void initTestCase();
     void cleanupTestCase();
 
+    void pagesScrollClearOfOpenToolbar();
     void markupBarHighlightsSelection();
     void highlightToolMarksDraggedText();
     void penDraws();
@@ -246,6 +247,33 @@ void AnnotatingTest::clickAt(qreal x, qreal y)
 {
     waitBetweenClicks();
     QTest::mouseClick(m_window, Qt::LeftButton, {}, windowPoint(0, x, y).toPoint());
+}
+
+/// With a mode open the pages stay where they are, but scroll clear of the taller toolbar
+/// and the format bar.
+void AnnotatingTest::pagesScrollClearOfOpenToolbar()
+{
+    selectTool(QStringLiteral("hand"));
+    const auto minY = [this] {
+        return m_pages->property("originY").toReal() - m_pages->property("topMargin").toReal();
+    };
+    const qreal resting = minY();
+    m_pages->setProperty("contentY", resting);
+
+    selectTool(QStringLiteral("underline"));
+    QTRY_VERIFY(formatBar()->isVisible());
+    QTest::qWait(400); // the toolbar has grown
+    QCOMPARE(m_pages->property("contentY").toReal(), resting);
+
+    QVERIFY(minY() < resting);
+    m_pages->setProperty("contentY", minY());
+    const qreal barBottom = formatBar()->mapToScene(QPointF(0, formatBar()->height())).y();
+    QVERIFY(windowPoint(0, 0, 0).y() > barBottom);
+
+    // Closing takes the room away again.
+    QVERIFY(m_pane->setProperty("mode", QStringLiteral("view")));
+    selectTool(QStringLiteral("hand"));
+    QTRY_COMPARE(m_pages->property("contentY").toReal(), resting);
 }
 
 void AnnotatingTest::markupBarHighlightsSelection()
