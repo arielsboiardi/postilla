@@ -7,6 +7,8 @@
 #            in 13 pt Times from x = 72, baselines from 187 pt below the top, 17 pt
 #            apart, and a red diagonal line (a path, not text) near the bottom.
 # locked.pdf text.pdf encrypted with AES-256, user password "secret".
+# turned.pdf 1 page of 14 pt Helvetica, "Centre distance (mm)" over "Second line here" (17 pt
+#            apart), running up from (200, 300) and down from (400, 600) (PDF space).
 set -eu
 cd "$(dirname "$0")"
 work=$(mktemp -d)
@@ -31,6 +33,14 @@ done
 
 mutool create -o text.pdf "$work"/p*.txt
 mutool clean -E aes-256 -U secret -O owner text.pdf locked.pdf
+
+{
+    echo "%%MediaBox 0 0 612 792"
+    echo "%%Font F1 Helvetica"
+    echo "BT /F1 14 Tf 17 TL 0 1 -1 0 200 300 Tm (Centre distance \\(mm\\)) Tj T* (Second line here) Tj ET"
+    echo "BT /F1 14 Tf 17 TL 0 -1 1 0 400 600 Tm (Centre distance \\(mm\\)) Tj T* (Second line here) Tj ET"
+} > "$work/turned.txt"
+mutool create -o turned.pdf "$work/turned.txt"
 
 # columns.pdf  1 page of two columns of 10 pt Times, 40 lines each, 12 pt apart: the
 #              left from x = 60, the right from x = 320, first baselines 92 pt from

@@ -107,15 +107,21 @@ extension PDFAnnotation {
     var isTextMarkup: Bool { ["Highlight", "Underline", "StrikeOut", "Squiggly"].contains(subtypeName) }
 
     /// For text markup: one rect per marked line, in page coordinates.
+    var lineRects: [CGRect] { textLines.map(\.rect) }
+
+    /// For text markup: the marked lines, in page coordinates, and which way they run.
     /// Falls back to the whole bounds when there are no quad points.
-    var lineRects: [CGRect] {
+    var textLines: [TextLine] {
         let points = (quadrilateralPoints ?? []).map(\.pdfPoint)
-        guard isTextMarkup, points.count >= 4 else { return [bounds] }
+        guard isTextMarkup, points.count >= 4 else { return [TextLine(rect: bounds)] }
         return stride(from: 0, to: points.count - 3, by: 4).map { i in
             let quad = points[i..<i + 4]
             let xs = quad.map(\.x), ys = quad.map(\.y)
-            return CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
+            let rect = CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
                 .offsetBy(dx: bounds.minX, dy: bounds.minY)
+            // The first two points are the top of the text, from its start to its end.
+            let dx = points[i + 1].x - points[i].x, dy = points[i + 1].y - points[i].y
+            return TextLine(rect: rect, direction: abs(dy) <= abs(dx) ? .right : dy > 0 ? .up : .down)
         }
     }
 

@@ -716,13 +716,11 @@ final class AnnotatingPDFView: PDFView {
     func beginRangeEdit(at viewPoint: CGPoint) -> Bool {
         guard let end = markupEnd(at: viewPoint), let editor,
               let annotation = editor.selectedAnnotation, let page = annotation.page,
-              let first = annotation.lineRects.first, let last = annotation.lineRects.last else { return false }
+              let first = annotation.textLines.first, let last = annotation.textLines.last else { return false }
         editor.noteEditingAnnotation = nil
         clearSelection()
         // Just inside the other end, so its first or last character stays marked.
-        let anchor = end == .start
-            ? CGPoint(x: last.maxX - 0.5, y: last.midY)
-            : CGPoint(x: first.minX + 0.5, y: first.midY)
+        let anchor = end == .start ? last.end : first.start
         rangeEdit = (annotation, page, end, anchor)
         rangeCaret = annotation.replacingCaret.map { ($0, $0.bounds) }
         editor.beginLiveEdit(annotation)
@@ -742,9 +740,9 @@ final class AnnotatingPDFView: PDFView {
             : edit.page.selection(from: edit.anchor, to: point)
         guard let selection,
               !(selection.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return true }
-        let rects = TextLineGeometry.lineRects(for: selection, on: edit.page)
-        guard !rects.isEmpty else { return true }
-        editor.liveEdit(edit.annotation) { AnnotationFactory.setLines(rects, of: $0) }
+        let lines = TextLineGeometry.lines(for: selection, on: edit.page)
+        guard !lines.isEmpty else { return true }
+        editor.liveEdit(edit.annotation) { AnnotationFactory.setLines(lines, of: $0) }
         if let caret = rangeCaret?.caret,
            let bounds = AnnotationFactory.replaceCaretBounds(after: edit.annotation, on: edit.page) {
             caret.bounds = bounds

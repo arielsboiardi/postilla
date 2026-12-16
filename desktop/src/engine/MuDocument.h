@@ -136,6 +136,15 @@ public:
         QString text;
         QRectF bounds;
     };
+    /// Which way the text in a marked line's box runs, as seen (a page shown rotated is
+    /// seen rotated): right, or up or down for text turned a quarter, such as an axis label
+    /// in a chart. Text at another angle counts as the nearest of these.
+    enum class TextDirection { Right, Up, Down };
+    TextDirection textDirection(int index, QRectF line) const;
+    /// The part of a marked line's box sure to hit only its own text (the box may reach into
+    /// the lines beside it), `inset` in from its ends.
+    QRectF lineCore(int index, QRectF line, qreal inset = 0) const;
+
     /// The page's text, line by line (a line may be part of a visual line).
     QList<TextLine> textLines(int index) const;
     /// The text inside `rect`.

@@ -507,11 +507,21 @@ bool sameColor(const QColor &a, const QColor &b)
         && std::abs(a.blue() - b.blue()) <= 2;
 }
 
-/// Whether some line of `a` overlaps or touches some line of `b` on the same line of text.
-bool touches(const QList<QRectF> &a, const QList<QRectF> &b)
+/// `r` mirrored in the diagonal: a line of text running up or down becomes one running across.
+QRectF turnedOver(const QRectF &r)
 {
-    for (const QRectF &line : a) {
-        for (const QRectF &other : b) {
+    return QRectF(r.y(), r.x(), r.height(), r.width());
+}
+
+/// Whether some line of `a` overlaps or touches some line of `b` on the same line of text.
+bool touches(const MuDocument &document, int page, const QList<QRectF> &a, const QList<QRectF> &b)
+{
+    for (const QRectF &marked : b) {
+        // Text running up or down: turned on its side.
+        const bool turned = document.textDirection(page, marked) != MuDocument::TextDirection::Right;
+        const QRectF other = turned ? turnedOver(marked) : marked;
+        for (const QRectF &rect : a) {
+            const QRectF line = turned ? turnedOver(rect) : rect;
             const qreal overlap = std::min(line.bottom(), other.bottom()) - std::max(line.top(), other.top());
             const qreal gap = std::max(line.left(), other.left()) - std::min(line.right(), other.right());
             if (overlap > 0.5 * std::min(line.height(), other.height()) && gap <= 2)
@@ -719,9 +729,7 @@ QVariantList PdfDocument::annotations(int page) const
                 continue;
             QStringList text;
             for (const QVariant &line : struck.value(QStringLiteral("lines")).toList()) {
-                const QRectF r = toRect(line);
-                const QString part = m_doc->textInRect(page, QRectF(r.x(), r.y() + r.height() * 0.3,
-                                                                    r.width(), r.height() * 0.4)).simplified();
+                const QString part = m_doc->textInRect(page, m_doc->lineCore(page, toRect(line))).simplified();
                 if (!part.isEmpty())
                     text.append(part);
             }
@@ -761,9 +769,7 @@ QVariantList PdfDocument::annotationList() const
                 QStringList text;
                 for (const QVariant &line : std::as_const(marked)) {
                     // The middle of the line only: its box may reach into the next line.
-                    const QRectF r = toRect(line);
-                    const QRectF middle(r.x(), r.y() + r.height() * 0.3, r.width(), r.height() * 0.4);
-                    const QString part = m_doc->textInRect(page, middle).simplified();
+                    const QString part = m_doc->textInRect(page, m_doc->lineCore(page, toRect(line))).simplified();
                     if (!part.isEmpty())
                         text.append(part);
                 }
@@ -813,7 +819,7 @@ int PdfDocument::addMarkup(int page, const QString &kind, const QVariantList &li
     QList<MuDocument::Annotation> joining;
     for (const MuDocument::Annotation &a : m_doc->annotations(page)) {
         if (a.kind == k && sameColor(a.color, color) && std::abs(a.opacity - opacity) < 0.01
-            && touches(a.lines, rects))
+            && touches(*m_doc, page, a.lines, rects))
             joining.append(a);
     }
     if (joining.isEmpty()) {
@@ -827,9 +833,16 @@ int PdfDocument::addMarkup(int page, const QString &kind, const QVariantList &li
     // of lines. Where there's no text (a mark over a picture), the line as it is.
     QList<QRectF> pieces;
     const auto addText = [&](const QRectF &line) {
-        const qreal y = line.center().y();
-        const QList<QRectF> text = m_doc->selectionRects(page, QPointF(line.left() + 0.5, y),
-                                                         QPointF(line.right() - 0.5, y));
+        const QPointF c = line.center();
+        QPointF from(line.left() + 0.5, c.y()), to(line.right() - 0.5, c.y());
+        const MuDocument::TextDirection direction = m_doc->textDirection(page, line);
+        if (direction != MuDocument::TextDirection::Right) {
+            from = QPointF(c.x(), line.top() + 0.5);
+            to = QPointF(c.x(), line.bottom() - 0.5);
+            if (direction == MuDocument::TextDirection::Up)
+                std::swap(from, to);
+        }
+        const QList<QRectF> text = m_doc->selectionRects(page, from, to);
         pieces += text.isEmpty() ? QList<QRectF>{line} : text;
     };
     for (const QRectF &line : std::as_const(rects))
@@ -845,7 +858,7 @@ int PdfDocument::addMarkup(int page, const QString &kind, const QVariantList &li
     const QByteArray name = markupName(k).toUtf8();
     const MuDocument::Annotation &keeper = joining.first();
     beginChanges(QString::fromUtf8(name));
-    bool ok = m_doc->setMarkupLines(page, keeper.id, joinLines(pieces), name.constData());
+    bool ok = m_doc->setMarkupLines(page, keeper.id, joinLines(*m_doc, page, pieces), name.constData());
     const QString note = notes.join(QStringLiteral("\n\n"));
     if (ok && note != keeper.contents)
         m_doc->setAnnotationContents(page, keeper.id, note);
@@ -1369,7 +1382,7 @@ QVariantList PdfDocument::markupLines(int page, QPointF from, QPointF to) const
     QVariantList result;
     if (!engine())
         return result;
-    for (const QRectF &line : joinLines(m_doc->selectionRects(page, from, to)))
+    for (const QRectF &line : joinLines(*m_doc, page, m_doc->selectionRects(page, from, to)))
         result.append(line);
     return result;
 }
@@ -1395,6 +1408,22 @@ QVariantMap PdfDocument::textEdges(int page) const
     QVariantMap edges{{QStringLiteral("left"), left}, {QStringLiteral("right"), right}};
     m_textEdges.insert(page, edges);
     return edges;
+}
+
+QList<QRectF> PdfDocument::joinLines(const MuDocument &document, int page, const QList<QRectF> &rects)
+{
+    // Text running up or down is joined turned on its side.
+    QList<QRectF> across, along;
+    for (const QRectF &rect : rects) {
+        if (document.textDirection(page, rect) == MuDocument::TextDirection::Right)
+            across.append(rect);
+        else
+            along.append(turnedOver(rect));
+    }
+    QList<QRectF> lines = joinLines(across);
+    for (const QRectF &line : joinLines(along))
+        lines.append(turnedOver(line));
+    return lines;
 }
 
 QList<QRectF> PdfDocument::joinLines(QList<QRectF> rects)

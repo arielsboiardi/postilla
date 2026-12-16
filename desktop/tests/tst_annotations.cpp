@@ -328,6 +328,7 @@ private slots:
     void documentSavesWhenClosed();
     void documentGroupsDrags();
     void documentJoinsTouchingMarks();
+    void marksFollowTurnedText();
     void documentChangesMarkedText();
     void documentNamesDeletions();
     void documentRotatesPages();
@@ -2127,6 +2128,63 @@ void AnnotationsTest::documentJoinsTouchingMarks()
     // An underline isn't a highlight: it doesn't join.
     QVERIFY(doc.addMarkup(0, QStringLiteral("underline"), lines(73, 110), kYellow) > 0);
     QCOMPARE(doc.annotations(0).size(), 4);
+}
+
+void AnnotationsTest::marksFollowTurnedText()
+{
+    const QString path = m_dir.filePath(QStringLiteral("turned.pdf"));
+    QFile::remove(path);
+    QVERIFY(QFile::copy(QStringLiteral(POSTILLA_TEST_DATA "/turned.pdf"), path));
+    QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner);
+    PdfDocument doc;
+    doc.setSource(QUrl::fromLocalFile(path));
+
+    // Up from (200, 492) and down from (400, 192), seen from the top of the page.
+    struct { qreal x, from, to, second; bool up; } const cases[] = {
+        { 196, 491, 358, 17, true }, { 404, 193, 326, -17, false },
+    };
+    for (const auto &c : cases) {
+        const qreal half = c.from + (c.to - c.from) * 0.5;
+        // Two lines stay two, side by side.
+        QCOMPARE(doc.markupLines(0, QPointF(c.x, c.from), QPointF(c.x + c.second, half)).size(), 2);
+
+        const QVariantList part = doc.markupLines(0, QPointF(c.x, c.from), QPointF(c.x, half));
+        QCOMPARE(part.size(), 1);
+        const int id = doc.addMarkup(0, QStringLiteral("highlight"), part, kYellow);
+        QVERIFY(id > 0);
+        // Marking on past its end extends it along the text.
+        QCOMPARE(doc.addMarkup(0, QStringLiteral("highlight"),
+                               doc.markupLines(0, QPointF(c.x, half), QPointF(c.x, c.to)), kYellow), id);
+        const QVariantList annotations = doc.annotations(0);
+        const QVariantMap mark = annotations.last().toMap();
+        QCOMPARE(mark["id"].toInt(), id);
+        QCOMPARE(mark["lines"].toList().size(), 1);
+        const QVariantMap line = mark["lines"].toList()[0].toMap();
+        QVERIFY2(line["height"].toReal() > 120 && line["width"].toReal() < 25,
+                 qPrintable(QStringLiteral("%1 x %2").arg(line["width"].toReal()).arg(line["height"].toReal())));
+    }
+    for (const QVariant &group : doc.annotationList()) {
+        for (const QVariant &item : group.toMap()["items"].toList())
+            QCOMPARE(item.toMap()["text"].toString(), QStringLiteral("Centre distance (mm)"));
+    }
+
+    // In the file: upper left, upper right, lower left, lower right as the text reads.
+    QVERIFY(doc.save());
+    fz_context *ctx = fz_new_context(nullptr, nullptr, FZ_STORE_DEFAULT);
+    fz_register_document_handlers(ctx);
+    pdf_document *pdf = pdf_open_document(ctx, path.toUtf8().constData());
+    pdf_obj *annots = pdf_dict_get(ctx, pdf_lookup_page_obj(ctx, pdf, 0), PDF_NAME(Annots));
+    QCOMPARE(pdf_array_len(ctx, annots), 2);
+    for (int i = 0; i < 2; ++i) {
+        pdf_obj *quad = pdf_dict_get(ctx, pdf_array_get(ctx, annots, i), PDF_NAME(QuadPoints));
+        QCOMPARE(pdf_array_len(ctx, quad), 8);
+        const auto at = [&](int k) { return pdf_array_get_real(ctx, quad, k); };
+        const float along = at(3) - at(1), across = at(4) - at(0); // PDF space: y up
+        QVERIFY(near(at(0), at(2)) && near(at(1), at(5)));
+        QVERIFY(cases[i].up ? along > 120 && across > 0 : along < -120 && across < 0);
+    }
+    pdf_drop_document(ctx, pdf);
+    fz_drop_context(ctx);
 }
 
 void AnnotationsTest::documentChangesMarkedText()

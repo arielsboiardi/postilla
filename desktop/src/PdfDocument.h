@@ -262,6 +262,8 @@ public:
 
     /// Text rectangles joined into one per line, trimmed so lines don't overlap.
     static QList<QRectF> joinLines(QList<QRectF> rects);
+    /// The same for text on `page` of `document`, which may run up or down.
+    static QList<QRectF> joinLines(const MuDocument &document, int page, const QList<QRectF> &rects);
 
     /// Changes between these two calls undo as one step called `name` (a drag, say).
     Q_INVOKABLE void beginChanges(const QString &name);
