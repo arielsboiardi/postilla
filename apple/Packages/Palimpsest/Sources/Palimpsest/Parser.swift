@@ -71,6 +71,9 @@ struct Parser {
     var position: Int
     /// Reads an indirect /Length (stream lengths may be references).
     var resolveLength: ((ObjectID) -> Int?)?
+    /// Syntax that isn't PDF's and was read as other readers do (a number such as 1.2.3):
+    /// what was met, for a warning.
+    private(set) var tolerated: [String] = []
 
     static let maximumDepth = 64
 
@@ -121,6 +124,10 @@ struct Parser {
             while position < bytes.count && Bytes.isRegular(bytes[position]) { position += 1 }
             let word = bytes[start..<position]
             if let number = Self.number(word) { return number }
+            if let number = Self.malformedNumber(word) {
+                tolerated.append("'\(String(decoding: word, as: UTF8.self))' read as a number at \(start)")
+                return number
+            }
             return .keyword(String(decoding: word, as: UTF8.self))
         }
     }
@@ -136,18 +143,14 @@ struct Parser {
             // Some writers produce "--5"; read it as -5, as Acrobat does.
             while i < word.endIndex && (word[i] == 0x2D || word[i] == 0x2B) { i += 1 }
         }
-        var integer = 0.0, fraction = 0.0, scale = 1.0
         var digits = 0, sawDot = false, overflow = false
+        let start = i
         var exact = 0
         while i < word.endIndex {
             let c = word[i]
             if Bytes.isDigit(c) {
                 digits += 1
-                if sawDot {
-                    scale /= 10
-                    fraction += Double(c - 0x30) * scale
-                } else {
-                    integer = integer * 10 + Double(c - 0x30)
+                if !sawDot {
                     let (m, o1) = exact.multipliedReportingOverflow(by: 10)
                     let (s, o2) = m.addingReportingOverflow(Int(c - 0x30))
                     if o1 || o2 { overflow = true } else { exact = s }
@@ -161,9 +164,31 @@ struct Parser {
         }
         guard digits > 0 else { return nil }
         if !sawDot && !overflow { return .integer(negative ? -exact : exact) }
-        let value = integer + fraction
+        // The nearest double to the digits as written, so that it's written back the same.
+        guard let value = Double("0" + String(decoding: word[start...], as: UTF8.self) + (sawDot ? "0" : "")) else { return nil }
         return .real(negative ? -value : value)
     }
+
+    /// A number token written wrong, read as other readers do: an exponent (1.2e-5) as
+    /// what it means, else the number it starts with (1.2.3 is 1.2, 12-34 is 12), a sign
+    /// or a point alone as 0. nil if `word` isn't made of a number's characters.
+    static func malformedNumber(_ word: ArraySlice<UInt8>) -> Token? {
+        guard let first = word.first, isNumeric(first) else { return nil }
+        let text = String(decoding: word, as: UTF8.self)
+        if word.contains(where: { $0 == 0x65 || $0 == 0x45 }) {
+            guard word.allSatisfy({ isNumeric($0) || $0 == 0x65 || $0 == 0x45 }), let value = Double(text), value.isFinite else { return nil }
+            return .real(value)
+        }
+        guard word.allSatisfy(isNumeric) else { return nil }
+        var end = word.endIndex
+        while end > word.startIndex {
+            if let token = number(word[word.startIndex..<end]) { return token }
+            end -= 1
+        }
+        return .integer(0)
+    }
+
+    private static func isNumeric(_ b: UInt8) -> Bool { Bytes.isDigit(b) || b == 0x2B || b == 0x2D || b == 0x2E }
 
     private mutating func name() -> PDFName {
         position += 1 // "/"
@@ -360,7 +385,7 @@ struct Parser {
         case .reference(let id)?: length = resolveLength?(id)
         default: break
         }
-        if let length, length >= 0, start + length <= bytes.count, endstreamFollows(start + length) {
+        if let length, length >= 0, length <= bytes.count - start, endstreamFollows(start + length) {
             position = start + length
             skipEndstream()
             return Data(bytes[start..<(start + length)])

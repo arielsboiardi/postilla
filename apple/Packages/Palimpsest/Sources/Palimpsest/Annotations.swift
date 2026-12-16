@@ -154,6 +154,44 @@ public struct Annotation: Hashable {
     }
 }
 
+extension ObjectSource {
+    /// An annotation's dictionary with the values given by reference (any may be, 7.3.10)
+    /// put in their place, so that they can be read without the file. What an annotation
+    /// refers to as an object stays a reference: its page, popup, drawings, actions,
+    /// files, and the annotation it replies to.
+    public func directValues(of annotation: PDFDictionary) -> PDFDictionary {
+        func direct(_ value: PDFObject, depth: Int) -> PDFObject {
+            let resolved = resolve(value)
+            switch resolved {
+            case .stream: return value
+            case .null: if case .reference(let id) = value, isUnreadable(id) { return value }
+            case .array(let items) where depth < 8: return .array(items.map { direct($0, depth: depth + 1) })
+            case .dictionary(let d) where depth < 8:
+                return .dictionary(PDFDictionary(d.map { ($0.key, direct($0.value, depth: depth + 1)) }))
+            default: break
+            }
+            return resolved
+        }
+        var out = annotation
+        for (key, value) in annotation where Self.annotationValues.contains(key) {
+            let found = direct(value, depth: 0)
+            out[key] = found.isNull ? nil : found
+        }
+        // /AP, and its drawings by state, are dictionaries; the drawings are objects.
+        if let ap = value("AP", in: annotation)?.dictionaryValue {
+            out["AP"] = direct(.dictionary(ap), depth: 0)
+        }
+        return out
+    }
+
+    /// The keys whose values describe the annotation itself (12.5.2 and 12.5.6).
+    private static var annotationValues: Set<PDFName> {
+        ["Type", "Subtype", "Rect", "Contents", "NM", "M", "F", "AS", "Border", "C", "CA", "ca", "Lang", "T", "RC", "CreationDate",
+         "Subj", "RT", "IT", "BS", "BE", "RD", "IC", "L", "LE", "LL", "LLE", "LLO", "Cap", "CP", "CO", "Vertices", "QuadPoints",
+         "InkList", "Name", "Open", "State", "StateModel", "DA", "DS", "Q", "CL", "Sy", "Rotate", "H"]
+    }
+}
+
 /// Annotation flags (12.5.3).
 public struct AnnotationFlags: OptionSet, Hashable {
     public let rawValue: Int

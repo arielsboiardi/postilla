@@ -58,13 +58,28 @@ enum Serializer {
         out += [0x3E, 0x3E]
     }
 
-    /// A real with at most 6 decimals and no exponent (7.3.3).
+    /// A real without an exponent (7.3.3), in the fewest digits that read back as the same
+    /// value: an object written again keeps the numbers its file gave it. (Numbers an app
+    /// computes are rounded when they're made, by `PDFObject.number`.)
     static func real(_ value: Double) -> String {
-        guard value.isFinite else { return "0" }
-        var text = String(format: "%.6f", value)
-        while text.hasSuffix("0") { text.removeLast() }
-        if text.hasSuffix(".") { text.removeLast() }
-        if text == "-0" || text.isEmpty { text = "0" }
+        guard value.isFinite, value != 0 else { return "0" }
+        var text = "\(value)"
+        if let e = text.firstIndex(where: { $0 == "e" || $0 == "E" }), let exponent = Int(text[text.index(after: e)...]) {
+            // d.ddde±xx: the point moved by the exponent.
+            let mantissa = text[..<e].drop { $0 == "-" }
+            let parts = mantissa.split(separator: ".", omittingEmptySubsequences: false)
+            let whole = String(parts[0]), fraction = parts.count > 1 && parts[1] != "0" ? String(parts[1]) : ""
+            let digits = whole + fraction, point = whole.count + exponent
+            let sign = value < 0 ? "-" : ""
+            if point <= 0 {
+                text = sign + "0." + String(repeating: "0", count: -point) + digits
+            } else if point >= digits.count {
+                text = sign + digits + String(repeating: "0", count: point - digits.count)
+            } else {
+                text = sign + digits.prefix(point) + "." + digits.dropFirst(point)
+            }
+        }
+        if text.hasSuffix(".0") { text.removeLast(2) }
         return text
     }
 

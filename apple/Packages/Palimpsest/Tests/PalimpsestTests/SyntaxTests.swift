@@ -24,8 +24,14 @@ final class SyntaxTests: XCTestCase {
         XCTAssertEqual(try parse("4."), .real(4))
         XCTAssertEqual(try parse("--5"), .integer(-5))
         XCTAssertEqual(try parse("99999999999999999999999").numberValue ?? 0, 1e23, accuracy: 1e9)
-        XCTAssertEqual(Serializer.real(0.1 + 0.2), "0.3")
-        XCTAssertEqual(Serializer.real(-0.0000001), "0")
+        // A file's own numbers are written back exactly; computed ones are rounded.
+        for text in ["1.23456789", "-0.0000001", "0.00000012", "123456789.125", "0.1", "-2.5"] {
+            guard case .real(let value) = try parse(text) else { return XCTFail(text) }
+            XCTAssertEqual(Serializer.real(value), text)
+        }
+        XCTAssertEqual(Serializer.real(1.5e20), "150000000000000000000")
+        XCTAssertEqual(Serializer.bytes(of: .number(0.1 + 0.2)), Array("0.3".utf8))
+        XCTAssertEqual(Serializer.bytes(of: .number(-0.0000001)), Array("0".utf8))
         XCTAssertEqual(Serializer.real(612), "612")
     }
 
@@ -104,8 +110,26 @@ final class SyntaxTests: XCTestCase {
         let stream = PDFStream(data: text)
         XCTAssertEqual(stream.dictionary.name("Filter"), "FlateDecode")
         XCTAssertEqual(try stream.decodedData(), text)
-        // Cut short: what could be inflated.
+        // Cut short: what could be inflated, but not as a stream's whole data.
+        XCTAssertThrowsError(try PDFStream(dictionary: ["Filter": .name("FlateDecode")],
+                                           encodedData: deflated.prefix(deflated.count / 2)).decodedData())
         XCTAssertNoThrow(try Flate.inflate(deflated.prefix(deflated.count / 2)))
+    }
+
+    func testTextFilters() throws {
+        func decode(_ filter: PDFName, _ data: [UInt8]) throws -> String {
+            String(decoding: try PDFStream(dictionary: ["Filter": .name(filter)], encodedData: Data(data)).decodedData(), as: UTF8.self)
+        }
+        XCTAssertEqual(try decode("ASCIIHexDecode", Array("48 65 6C6c 6F>".utf8)), "Hello")
+        XCTAssertEqual(try decode("ASCII85Decode", Array("87cURD]i,\"Ebo7~>".utf8)), "Hello World")
+        XCTAssertEqual(try decode("RunLengthDecode", [2, 0x61, 0x62, 0x63, 254, 0x7A, 128]), "abczzz")
+        // The standard's own example (7.4.4.2).
+        let lzw = PDFStream(dictionary: ["Filter": .name("LZWDecode")], encodedData: Data([0x80, 0x0B, 0x60, 0x50, 0x22, 0x0C, 0x0C, 0x85, 0x01]))
+        XCTAssertEqual([UInt8](try lzw.decodedData()), [45, 45, 45, 45, 45, 65, 45, 45, 45, 66])
+    }
+
+    func testMalformedNumbersAreReadAsOtherReadersDo() throws {
+        XCTAssertEqual(try parse("<</A 1.2.3 /Keep 12-34 /E 1.5e-3>>"), .dictionary(["A": .real(1.2), "Keep": .integer(12), "E": .real(0.0015)]))
     }
 
     func testPNGPredictor() throws {

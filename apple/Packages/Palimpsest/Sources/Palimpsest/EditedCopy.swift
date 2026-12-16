@@ -171,6 +171,8 @@ extension Document {
             set(id, to: .dictionary(copied))
         }
         importer.finish()
+        try importer.requireComplete()
+        if !newPages.isEmpty { adoptLayers(from: importer) }
         for id in newPages.values {
             for annotation in try Page(document: self, id: id).annotationIDs { newAnnotations.append((annotation, id)) }
         }
@@ -313,7 +315,28 @@ extension Document {
            resolve(ours["Contents"] ?? .null).textValue == copy.resolve(theirs["Contents"] ?? .null).textValue {
             adopted["RC"] = rc
         }
+        // PDFKit leaves rich text it didn't make as it was when the plain text is changed;
+        // a reader that shows /RC would show the old text (12.5.6.2).
+        if let theirText = theirs["RC"], let ourText = ours["RC"],
+           Self.richText(theirText, in: copy) == Self.richText(ourText, in: self),
+           Self.plainText(theirs, in: copy) != Self.plainText(ours, in: self) {
+            adopted["RC"] = nil
+        }
         set(id, to: .dictionary(adopted))
+    }
+
+    /// Rich text (/RC: a string or a stream) as bytes.
+    private static func richText(_ value: PDFObject, in source: ObjectSource) -> [UInt8]? {
+        switch source.resolve(value) {
+        case .stream(let s): return (try? source.decodedData(of: s)).map { Array($0) }
+        case let v: return v.textValue.map { Array($0.utf8) }
+        }
+    }
+
+    /// An annotation's /Contents, its line ends written one way.
+    private static func plainText(_ d: PDFDictionary, in source: ObjectSource) -> String {
+        (source.value("Contents", in: d)?.textValue ?? "")
+            .replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
     }
 
     /// A filled-in widget: its state, its drawing when it has none for that state, and its

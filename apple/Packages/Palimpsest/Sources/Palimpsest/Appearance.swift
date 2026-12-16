@@ -17,6 +17,8 @@ final class ObjectImporter {
     /// Source objects that aren't copied: references to them become null, and are left
     /// out of /Kids, /Annots and /Fields arrays.
     var excluded: Set<Int> = []
+    /// A source object something copied refers to that can't be read.
+    private var unreadable: ObjectID?
     private var pending: [(source: Int, copy: ObjectID)] = []
     /// Streams that refer to no other object (colour profiles, embedded fonts, images),
     /// by content: an identical one is copied once, and not at all when the target
@@ -36,7 +38,10 @@ final class ObjectImporter {
         if let c = copies[id.number] { return c }
         guard !excluded.contains(id.number) else { return nil }
         let value = source.object(id)
-        guard !value.isNull else { return nil }
+        guard !value.isNull else {
+            if source.isUnreadable(id) { unreadable = unreadable ?? id }
+            return nil
+        }
         let key = Self.contentKey(value)
         if let key, let existing = shared[key] ?? target.sharedStream(key, length: value.streamValue?.encodedData.count ?? 0) {
             copies[id.number] = existing
@@ -118,6 +123,11 @@ final class ObjectImporter {
         }
     }
 
+    /// Throws if something that was to be copied can't be read, and so is missing.
+    func requireComplete() throws {
+        if let unreadable { throw PalimpsestError.badObject(unreadable, "it can't be read") }
+    }
+
     /// Copies `value` and what it refers to; returns the copied value.
     func importAll(_ value: PDFObject) -> PDFObject {
         let result = importValue(value)
@@ -156,13 +166,14 @@ public enum Appearance {
         var form: PDFStream
         if streams.count == 1 {
             form = PDFStream(dictionary: [:], encodedData: streams[0].encodedData)
-            form.dictionary["Filter"] = streams[0].dictionary["Filter"]
-            form.dictionary["DecodeParms"] = streams[0].dictionary["DecodeParms"]
+            let filters = source.resolvingFilters(streams[0].dictionary)
+            form.dictionary["Filter"] = filters["Filter"]
+            form.dictionary["DecodeParms"] = filters["DecodeParms"]
         } else {
             var joined = Data()
             for s in streams {
-                guard s.canDecode else { throw PalimpsestError.unsupported("joining content streams with other filters") }
-                joined.append(try s.decodedData())
+                // (What there is of one cut short, as readers draw it.)
+                joined.append(try Filters.decoding(s.encodedData, dictionary: source.resolvingFilters(s.dictionary)).data)
                 joined.append(0x0A)
             }
             form = PDFStream(dictionary: [:], data: joined)
@@ -183,6 +194,8 @@ public enum Appearance {
         }
         if let group = pageDictionary["Group"] { d["Group"] = importer.importValue(group) }
         importer.finish()
+        try importer.requireComplete()
+        document.adoptLayers(from: importer)
         form.dictionary = d
         return document.add(.stream(form))
     }
@@ -211,6 +224,7 @@ extension Appearance {
         guard let subtype = annotation.subtype, subtype == "Square" || subtype == "Circle" else {
             throw PalimpsestError.unsupported("drawing a \(annotation.subtype?.string ?? "untyped") annotation")
         }
+        let annotation = Annotation(id: annotation.id, dictionary: document.directValues(of: annotation.dictionary))
         let rect = annotation.rect.standardized
         let bs = annotation.dictionary["BS"]?.dictionaryValue
         let width = max(0, bs?.number("W") ?? annotation.dictionary["Border"]?.arrayValue?.dropFirst(2).first?.numberValue ?? 1)
@@ -239,7 +253,13 @@ extension Appearance {
             }
         }
         if shape.width > 0, shape.height > 0, stroke || fill {
-            if subtype == "Square" {
+            let effect = annotation.dictionary["BE"]?.dictionaryValue
+            if effect?.name("S") == "C", let intensity = effect?.number("I"), intensity > 0 {
+                // A cloudy border (Table 169): outside the shape where /RD leaves room for it.
+                let size = min(4 * intensity, shape.width / 4, shape.height / 4)
+                let room = max(0, size - (inset.min() ?? 0))
+                ops.cloud(around: shape.insetBy(dx: room, dy: room), ellipse: subtype == "Circle", radius: size)
+            } else if subtype == "Square" {
                 ops.line(ops.numbers([shape.minX, shape.minY, shape.width, shape.height]) + " re")
             } else {
                 ops.ellipse(in: shape)
@@ -255,8 +275,8 @@ extension Appearance {
     /// is the annotation as a reader shows it. For drawing an appearance with Core Graphics.
     public static func standalonePage(of form: ObjectID, in source: ObjectSource) throws -> Data {
         guard case .stream(let stream) = source.object(form) else { throw PalimpsestError.badObject(form, "not a form") }
-        let bbox = stream.dictionary["BBox"]?.rectValue ?? .zero
-        let m = stream.dictionary["Matrix"]?.arrayValue?.compactMap(\.numberValue) ?? []
+        let bbox = source.rect("BBox", in: stream.dictionary) ?? .zero
+        let m = source.numbers("Matrix", in: stream.dictionary) ?? []
         let matrix = m.count == 6 ? CGAffineTransform(a: m[0], b: m[1], c: m[2], d: m[3], tx: m[4], ty: m[5]) : .identity
         let box = bbox.applying(matrix)
         guard box.width > 0, box.height > 0 else { throw PalimpsestError.badObject(form, "its box is empty") }
@@ -264,6 +284,7 @@ extension Appearance {
         let importer = ObjectImporter(source: source, target: page)
         guard let copy = importer.copy(of: form) else { throw PalimpsestError.badObject(form, "not a form") }
         importer.finish()
+        page.adoptLayers(from: importer)
         let content = page.add(.stream(PDFStream(dictionary: [:], data: Data("/F0 Do".utf8))))
         let root = try page.pageTreeRoot
         let pageID = page.add(.dictionary(["Type": .name("Page"), "Parent": .reference(root), "MediaBox": .rect(box),
@@ -302,6 +323,38 @@ struct ContentWriter {
         }
         line(numbers(components) + " " + op)
         return true
+    }
+
+    /// Half circles of about `radius` outside a rectangle or the ellipse in it.
+    mutating func cloud(around r: CGRect, ellipse: Bool, radius: CGFloat) {
+        var points: [CGPoint] = []
+        if ellipse {
+            let length = CGFloat.pi * (r.width + r.height) / 2
+            let count = max(8, Int((length / (2 * radius)).rounded()))
+            points = (0..<count).map { i in
+                let t = 2 * CGFloat.pi * CGFloat(i) / CGFloat(count)
+                return CGPoint(x: r.midX + r.width / 2 * cos(t), y: r.midY + r.height / 2 * sin(t))
+            }
+        } else {
+            let corners = [CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.maxX, y: r.minY), CGPoint(x: r.maxX, y: r.maxY), CGPoint(x: r.minX, y: r.maxY)]
+            for (i, a) in corners.enumerated() {
+                let b = corners[(i + 1) % 4]
+                let count = max(1, Int((hypot(b.x - a.x, b.y - a.y) / (2 * radius)).rounded()))
+                points += (0..<count).map { k in
+                    let t = CGFloat(k) / CGFloat(count)
+                    return CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)
+                }
+            }
+        }
+        line(numbers([points[0].x, points[0].y]) + " m")
+        for (i, a) in points.enumerated() {
+            let b = points[(i + 1) % points.count]
+            // Outwards: to the right, going anticlockwise. A half circle is (nearly) the
+            // curve whose handles are 2/3 of its width long.
+            let out = CGPoint(x: (b.y - a.y) * 2 / 3, y: (a.x - b.x) * 2 / 3)
+            line(numbers([a.x + out.x, a.y + out.y, b.x + out.x, b.y + out.y, b.x, b.y]) + " c")
+        }
+        line("h")
     }
 
     /// An ellipse from four Bézier curves.

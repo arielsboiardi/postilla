@@ -156,6 +156,7 @@ extension Document {
         switch (field.kind, newValue) {
         case (.text, .text(let text)):
             fieldDictionary["V"] = .text(text)
+            fieldDictionary["RV"] = nil // the old text's (12.7.5.3)
             needAppearance = field.widgetIDs
         case (.checkbox, .on):
             setState(exportStates(of: field).first ?? "Yes")

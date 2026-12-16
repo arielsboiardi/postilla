@@ -9,6 +9,8 @@ import Foundation
 public protocol ObjectSource: AnyObject {
     func object(_ id: ObjectID) -> PDFObject
     var trailer: PDFDictionary { get }
+    /// Whether object `id` is there but can't be read (it reads as null).
+    func isUnreadable(_ id: ObjectID) -> Bool
 }
 
 extension ObjectSource {
@@ -29,6 +31,49 @@ extension ObjectSource {
         guard let value = dictionary[key] else { return nil }
         let resolved = resolve(value)
         return resolved.isNull ? nil : resolved
+    }
+
+    /// A stream's dictionary with the references in /Filter and /DecodeParms followed.
+    func resolvingFilters(_ dictionary: PDFDictionary) -> PDFDictionary {
+        func followed(_ value: PDFObject, depth: Int = 0) -> PDFObject {
+            guard depth < 8 else { return .null }
+            switch resolve(value) {
+            case .array(let items): return .array(items.map { followed($0, depth: depth + 1) })
+            case .dictionary(let d): return .dictionary(PDFDictionary(d.map { ($0.key, followed($0.value, depth: depth + 1)) }))
+            case .stream: return value // (a stream is always given by reference)
+            case let v: return v
+            }
+        }
+        var d = dictionary
+        for key: PDFName in ["Filter", "DecodeParms"] {
+            guard let value = d[key] else { continue }
+            let direct = followed(value)
+            d[key] = direct.isNull ? nil : direct
+        }
+        return d
+    }
+
+    /// A stream's data with its filters undone, its filters given by reference or not.
+    public func decodedData(of stream: PDFStream) throws -> Data {
+        try Filters.decode(stream.encodedData, dictionary: resolvingFilters(stream.dictionary))
+    }
+
+    /// The numbers of an array, the array or its items given by reference or not.
+    func numbers(_ key: PDFName, in dictionary: PDFDictionary) -> [Double]? {
+        value(key, in: dictionary)?.arrayValue?.compactMap { resolve($0).numberValue }
+    }
+
+    /// A rectangle (7.9.5), it or its items given by reference or not.
+    func rect(_ key: PDFName, in dictionary: PDFDictionary) -> CGRect? {
+        numbers(key, in: dictionary).flatMap { PDFObject.numbers($0).rectValue }
+    }
+
+    /// Throws if `value` refers to an object that's there but can't be read: changing what
+    /// holds the reference as if there were nothing would lose the object.
+    func requireReadable(_ value: PDFObject?) throws {
+        if case .reference(let id)? = value, isUnreadable(id) {
+            throw PalimpsestError.badObject(id, "it can't be read")
+        }
     }
 
     /// The catalog (7.7.2).
@@ -95,6 +140,10 @@ public final class Document: ObjectSource {
         return file?.object(number: id.number) ?? .null
     }
 
+    public func isUnreadable(_ id: ObjectID) -> Bool {
+        changed[id.number] == nil && freed[id.number] == nil && file?.isUnreadable(id) == true
+    }
+
     /// The generation object `number` has now.
     public func generation(of number: Int) -> Int {
         if let c = changed[number] { return c.generation }
@@ -122,15 +171,20 @@ public final class Document: ObjectSource {
     }
 
     /// Adds a new object and returns its reference. Numbers are never reused: they follow
-    /// the file's /Size.
+    /// the file's /Size, and leave out those the file refers to without having.
     @discardableResult
     public func add(_ object: PDFObject) -> ObjectID {
-        let id = ObjectID(nextNumber, 0)
-        nextNumber += 1
+        let id = ObjectID(takeNumber(), 0)
         record(id.number)
         changed[id.number] = (0, object)
         pageCache = nil
         return id
+    }
+
+    private func takeNumber() -> Int {
+        if let dangling = file?.danglingNumbers { while dangling.contains(nextNumber) { nextNumber += 1 } }
+        defer { nextNumber += 1 }
+        return nextNumber
     }
 
     /// New objects get numbers from `size` on: the numbers below it are set by number
@@ -170,6 +224,8 @@ public final class Document: ObjectSource {
         if let file {
             for (number, change) in changed where file.entry(number) == nil { aside[number] = change }
         }
+        // Numbers given here stay taken: an undo may bring back an object not saved.
+        next.nextNumber = max(next.nextNumber, nextNumber)
         next.keptAside = aside.filter { next.file?.entry($0.key) == nil }
         next.sharedStreams = sharedStreams.filter { next.exists($0.value) }
         return next
@@ -369,7 +425,7 @@ public final class Document: ObjectSource {
 
     /// Objects added here (numbers the file has no entry for) that nothing else to be
     /// written refers to, such as a drawing replaced before the save: an update leaves
-    /// them out. (No object in the file can refer to a number it has no entry for.)
+    /// them out. (No object in the file refers to one: see `add`.)
     var unreferencedNewObjects: Set<Int> {
         guard let file else { return [] }
         let added = Set(changed.keys.filter { file.entry($0) == nil })
@@ -404,7 +460,7 @@ public final class Document: ObjectSource {
     /// renumbered from 1, with one classic cross-reference table.
     public func rewrittenData() throws -> Data {
         if isEncrypted { throw PalimpsestError.encrypted }
-        let data = Data(Rewriter(source: self, version: file?.headerVersion ?? "1.7").write())
+        let data = Data(try Rewriter(source: self, version: file?.headerVersion ?? "1.7").write())
         _ = try check(data, expectingPages: try pageCount)
         return data
     }
@@ -450,12 +506,7 @@ public final class Document: ObjectSource {
     }
 
     /// A number for an object only the writer adds (the cross-reference stream).
-    func reserveNumber() -> Int {
-        defer { nextNumber += 1 }
-        return nextNumber
-    }
-
-    var size: Int { nextNumber }
+    func reserveNumber() -> Int { takeNumber() }
 
     // MARK: Metadata
 
@@ -474,8 +525,8 @@ public final class Document: ObjectSource {
         }
         guard let catalogID, let catalog = object(catalogID).dictionaryValue,
               let metadataID = catalog.reference("Metadata"),
-              case .stream(var metadata) = object(metadataID), metadata.canDecode,
-              let decoded = try? metadata.decodedData(),
+              case .stream(var metadata) = object(metadataID),
+              let decoded = try? decodedData(of: metadata),
               var xml = String(data: decoded, encoding: .utf8) else { return }
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime]
@@ -487,6 +538,15 @@ public final class Document: ObjectSource {
                 let replaced = xml.replacingOccurrences(of: pattern, with: "$1\(iso)$2", options: .regularExpression)
                 if replaced != xml { xml = replaced; touched = true }
             }
+        }
+        // Metadata without the date, beside an /Info with one, would disagree with it, which
+        // PDF/A forbids (ISO 19005-1, 6.7.3).
+        if !xml.contains("xmp:ModifyDate"), let end = xml.range(of: "</rdf:RDF>", options: .backwards) {
+            var about = "rdf:about=\"\""
+            if let first = xml.range(of: "rdf:about=(\"[^\"]*\"|'[^']*')", options: .regularExpression) { about = String(xml[first]) }
+            xml.insert(contentsOf: "<rdf:Description \(about) xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\">"
+                + "<xmp:ModifyDate>\(iso)</xmp:ModifyDate></rdf:Description>\n", at: end.lowerBound)
+            touched = true
         }
         guard touched else { return }
         metadata.dictionary["Filter"] = nil

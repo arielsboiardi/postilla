@@ -21,10 +21,10 @@ The Mac app saves through Palimpsest, behind a setting that is on by default. En
 
 ## What is built
 
-About 3,500 lines in `Sources/Palimpsest`, and 1,500 of tests and fixture maker. `swift
-test` runs 56 tests, which check every saved file with Palimpsest, mutool, Core
+About 5,000 lines in `Sources/Palimpsest`, and 2,800 of tests and fixture maker. `swift
+test` runs 110 tests, which check every saved file with Palimpsest, mutool, Core
 Graphics and PDFKit, and compare page renders before and after. A second library in
-the package, **PalimpsestKit** (`Sources/PalimpsestKit`, about 600 lines), saves a
+the package, **PalimpsestKit** (`Sources/PalimpsestKit`, about 1,400 lines), saves a
 PDFKit document as an update of its file (`FileBridge`, see "Saving PDFKit documents"),
 with tests of its own (`Tests/PalimpsestKitTests`); Postilla's use of it is tested in
 `apple/PostillaTests/IncrementalSaveTests.swift`.
@@ -32,7 +32,7 @@ with tests of its own (`Tests/PalimpsestKitTests`); Postilla's use of it is test
 | File | What it does |
 |---|---|
 | `Object.swift`, `PDFDocEncoding.swift` | The object model, text and date strings, errors |
-| `Parser.swift`, `Serializer.swift`, `Filters.swift` | Reading and writing PDF syntax; Flate with PNG and TIFF predictors |
+| `Parser.swift`, `Serializer.swift`, `Filters.swift` | Reading and writing PDF syntax; the text filters (Flate and LZW with PNG and TIFF predictors, ASCIIHex, ASCII85, RunLength) |
 | `PDFFile.swift` | The reader: classic, stream and hybrid sections, /Prev chains, object streams, the repair scan |
 | `Document.swift`, `Writers.swift` | Changes (`set`, `add`, `free`), the incremental writer, the full rewrite, the check after writing, /ModDate and XMP dates |
 | `Pages.swift`, `Annotations.swift`, `Appearance.swift` | Pages and inheritance; annotations, builders and removal; importing appearances |
@@ -114,10 +114,15 @@ v1 limits:
   its present repairs. Adding encryption (RC4 and AES, security handlers R2–R6, empty
   user password) is milestone 8.
 - **Free object numbers** are never reused: new objects are numbered from the trailer's
-  /Size. This is allowed, and the file grows only by the size of a few entries.
-- **Flate is the only filter Palimpsest decodes**, with PNG and TIFF predictors. Only
-  object streams and cross-reference streams are ever decoded. Streams in any other
-  filter are copied as they are, never decoded.
+  /Size. This is allowed, and the file grows only by the size of a few entries. Numbers
+  the file refers to without having the object (7.3.10: null) are passed over
+  (`PDFFile.danglingNumbers`), or those references would become references to the new
+  object.
+- **Image filters are never decoded.** Palimpsest decodes Flate and LZW (with PNG and
+  TIFF predictors), ASCIIHex, ASCII85 and RunLength, for object streams, cross-reference
+  streams, XMP and content streams it joins. Other streams are copied as they are.
+- **A reference's generation isn't checked** against its object's (7.3.10 makes such a
+  reference null): damaged files often get it wrong.
 - **The file's header version is never changed.** If a write needs a later version
   (for example a cross-reference stream in a file that declares 1.4), /Version is set
   in the catalog (7.7.2), as an update is allowed to do.
@@ -183,8 +188,11 @@ public struct PDFStream: Hashable, Sendable {
 - A stream's length comes from /Length. If /Length is an indirect reference, it is
   resolved. If it's wrong, the parser looks for `endstream` instead, like most readers
   do, and records a warning.
-- The **serializer** writes integers as integers and reals with at most 6 decimals,
-  without an exponent (7.3.3). Strings are written literal or hex, as they came. Names
+- A number written wrong is read as other readers do, with a warning (1.2.3 as 1.2,
+  12-34 as 12), so that the object it's in isn't lost.
+- The **serializer** writes integers as integers and reals without an exponent (7.3.3),
+  in the fewest digits that read back as the same value, so a file's own numbers stay as
+  they were. Numbers an app computes are rounded to 6 decimals (`PDFObject.number`). Strings are written literal or hex, as they came. Names
   are escaped with `#xx`. Its output parses back to an equal object (a round-trip test
   checks this).
 - `PDFString` has `textValue`, which reads a text string as UTF-16BE with a byte-order
@@ -207,17 +215,27 @@ public final class PDFFile {
 ```
 
 - It reads `startxref`, then each section and trailer back through /Prev. A newer
-  entry overrides an older one. In hybrid files, the /XRefStm entries are applied
-  before the table's own (7.5.8.4). A /Prev loop ends the chain, so it can't hang.
+  entry overrides an older one. In hybrid files, an object is looked for in the table,
+  then in the section's /XRefStm, then in /Prev (7.5.8.4); one the table marks free and
+  the stream has is the stream's, since that is how it's hidden from older readers.
+  A /Prev loop ends the chain, so it can't hang.
+- **Bytes before the header** (7.5.2): when the offsets don't lead anywhere from the
+  file's start, they are counted from `%PDF-` (`PDFFile.origin`), and an update's are too.
 - **Object streams** (7.5.7) are decoded when one of their objects is first asked for,
   then cached. An object in an object stream is never a stream and has generation 0.
 - **Cross-reference streams** (7.5.8): /W, /Index, and type 0, 1 and 2 entries. Their
   data is Flate with a PNG predictor.
-- **Repair scan.** It runs when `startxref` is missing or out of range, or when an entry
-  doesn't point at `n g obj`. It scans the whole file for `n g obj` and keeps the last
-  one of each number. It finds the trailer (`trailer` or an /XRef stream) with /Root,
-  and if there is none it uses the first object whose /Type is /Catalog. It also scans
-  the object streams it finds.
+- **Repair scan.** It runs when the file is opened, if `startxref` is missing or out of
+  range, or an entry of an object the document uses doesn't point at `n g obj`. (Wrong
+  entries of objects nothing uses are left alone: no reader meets them.) It never runs
+  later, so a file that could be updated when opened still can. It scans the whole file
+  for `n g obj` and keeps the last one of each number, in the file itself or in an
+  object stream. It finds the trailer (`trailer` or an /XRef stream) with /Root,
+  and if there is none it uses the first object whose /Type is /Catalog.
+- **Unreadable objects** (syntax that makes no sense, an object stream in an unknown
+  filter or cut short) read as null, with a warning, but are known (`isUnreadable`). An
+  update leaves them where they are. What would lose one throws instead: a whole new
+  file, an import, a new page tree when a page is one.
 - Every offset and length is checked against the data. A bad file gives an error,
   never a crash or an endless loop. The fuzz test in the test plan checks this.
 
@@ -256,14 +274,17 @@ with a line break if the file doesn't end with one:
 Rules the writer follows:
 
 - **Freed objects**: entry type `f`, with the generation raised by one (7.5.4). The
-  section rewrites object 0's entry so that the free list stays linked through the
-  freed numbers.
+  section rewrites object 0's entry so that the free list goes through the freed
+  numbers and then the file's earlier free ones.
+- **/Size** is the highest number in the file + 1 (Table 15), new objects left out of
+  the update not counted.
 - **/ID** (14.4): the first string stays the same. The second is new for each save (an
   MD5 of the time, the file's length and the new section). If the file has no /ID,
   both strings are created.
 - **/Info**: `/ModDate` is only changed if the app asks
   (`document.setModificationDate(_:)`), which also updates the XMP `xmp:ModifyDate` if
-  there is a /Metadata stream. Postilla asks for it on every save.
+  there is a /Metadata stream, adding it if the metadata has none (PDF/A wants the two to
+  agree). Postilla asks for it on every save.
 - **A repaired file** (`wasRepaired`) gets no update: `incrementalUpdate()` and
   `savedData()` throw `PalimpsestError.damaged`. Other readers may read a damaged file
   otherwise than the repair scan did (an older revision of an object, say), and a
@@ -428,6 +449,12 @@ How the page edits work:
   - the field's top-level ancestor is added to /AcroForm /Fields, creating /AcroForm if
     there is none;
   - /DR fonts that the document doesn't have are merged in.
+
+  Layers (optional content, 8.11) the page uses are added to /OCProperties, on or off as
+  in the source (`adoptLayers(from:)`): a layer not listed there is drawn. A page asked
+  for twice is imported twice, its annotations and fields too.
+- **Rich text** (/RC, and a field's /RV) goes when the plain text it was made for
+  changes: PDFKit leaves it, and readers that show it would show the old text.
 
 ### Signed files (12.8)
 
@@ -682,7 +709,14 @@ drawings, lines, highlights, underlines (straight and squiggly), strikeouts and 
   its drawing. On a turned page, PDFKit's drawing for an appearance is made from a copy
   on no page, since PDFKit turns most types' drawings by their page's turn. New areas and deleted ones are
   added to and removed from the file's objects.
-- Each edit draws anew, so a drawing replaced before a save is an object nothing refers
+- **What an edit doesn't touch stays the file's.** PDFKit's properties can't hold a CMYK
+  colour, a line's /Slash end or another app's icon, so `StoreKeys.merging` compares what
+  it writes for the stand-in with what it writes for the stand-in as it was
+  (`EditableFile.unedited`), and takes only the keys that differ. An annotation only
+  moved, or given another note, keeps its drawing, another app's included.
+- Values the file gives by reference (/Rect 7 0 R) are followed before anything is shown
+  (`directValues(of:)`).
+- Each new look is drawn anew, so a drawing replaced before a save is an object nothing refers
   to: an update leaves out objects added since the last save that nothing it writes
   refers to (`Document.unreferencedNewObjects`). They're kept aside, and an undo after
   the save that brings back what refers to one brings it back too (`rebased(onto:)`).
@@ -697,7 +731,8 @@ drawings, lines, highlights, underlines (straight and squiggly), strikeouts and 
   A note's stand-in is 24 points wide, its top left where the file's /Rect has it, as
   PDFKit shows notes; PDFKit's popups for the replaced annotations are taken off the
   page (the file's stay in the file as they are), and so is the popup PDFKit gives any
-  text note put on a page, which it would list and save as its own.
+  text note put on a page, which it would list and save as its own. (PDFKit empties the
+  note with it, so its text is set again.)
 - A text box's /DA is written from its font and colour (`FileBridge.defaultAppearance`,
   a string: PDFKit 27.2 writes a new box's /DA as a name in a file read from disk, and
   readers lose its font), /Q from its alignment, /C from its background (none when
@@ -774,7 +809,7 @@ citing them in code.
 | Topic | Clause |
 |---|---|
 | Lexical conventions, objects, strings, names, streams | 7.2, 7.3 |
-| Filters (FlateDecode, predictors) | 7.4.4 |
+| Filters (text filters, predictors) | 7.4.2–7.4.5 |
 | File header, body, cross-reference table, trailer | 7.5.2–7.5.5 |
 | **Incremental updates** | **7.5.6** |
 | Object streams | 7.5.7 |
@@ -855,6 +890,9 @@ Other tests:
   in 7.3. Text string encoding tests.
 - A **fuzz test**: each fixture with random bytes flipped or cut. It must never crash
   or hang (each case has a time limit); errors are fine.
+- **Integrity tests** (`IntegrityTests`, `IntegrityKitTests`): small files made byte by
+  byte, each with something that was once lost or misread, or that stopped the reader
+  (huge numbers, dangling references, unreadable objects, hidden layers, rich text).
 - **Repeated saves**: ten saves in a row, each adding one annotation and removing
   another. The file must still check out, and its /Prev chain must have 10 more links.
 - **Workflows** (`PostillaTests/SaveWorkflowTests`): files other programs made (pdfLaTeX's

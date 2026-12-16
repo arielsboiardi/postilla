@@ -14,7 +14,8 @@ struct IncrementalWriter {
 
     func write() -> [UInt8] {
         var out: [UInt8] = []
-        let base = file.bytes.count
+        // Offsets count from the file's header, as its own do (7.5.2).
+        let base = file.bytes.count - file.origin
         if let last = file.bytes.last, last != 0x0A && last != 0x0D { out.append(0x0A) }
 
         enum Entry { case used(offset: Int, generation: Int), free(next: Int, generation: Int) }
@@ -25,20 +26,33 @@ struct IncrementalWriter {
             Serializer.indirect(id, object, to: &out)
         }
 
-        // Freed objects: generation + 1, linked through object 0 (7.5.4).
-        let freed = document.freedObjects
-        for (i, f) in freed.enumerated() {
-            let next = i + 1 < freed.count ? freed[i + 1].number : 0
-            entries[f.number] = .free(next: next, generation: min(f.generation + 1, 65535))
+        // Freed objects: generation + 1, put before the file's own free ones in the list
+        // that object 0 heads (7.5.4). If an object that was in that list is used again
+        // (an undo after a save), the list is written anew.
+        var free = document.freedObjects.map { (number: $0.number, generation: min($0.generation + 1, 65535)) }
+        func generationIfFree(_ number: Int) -> Int? {
+            if case .free(let generation)? = file.entry(number), entries[number] == nil { return generation }
+            return nil
         }
-        entries[0] = .free(next: freed.first?.number ?? 0, generation: 65535)
+        var rest = generationIfFree(file.freeListHead) == nil ? 0 : file.freeListHead
+        if entries.keys.contains(where: { if case .free? = file.entry($0) { return true } else { return false } }) {
+            let freed = Set(free.map(\.number))
+            free += file.entries.keys.sorted().compactMap { number in
+                freed.contains(number) ? nil : generationIfFree(number).map { (number, $0) }
+            }
+            rest = 0
+        }
+        for (i, f) in free.enumerated() {
+            entries[f.number] = .free(next: i + 1 < free.count ? free[i + 1].number : rest, generation: f.generation)
+        }
+        entries[0] = .free(next: free.first?.number ?? rest, generation: 65535)
 
         var trailer = PDFDictionary()
         let t = document.trailer
         for (key, value) in t where !PDFFile.structuralKeys.contains(key) && key != "Size" && key != "ID" {
             trailer[key] = value
         }
-        trailer["ID"] = Self.identifier(previous: t["ID"], seed: out)
+        trailer["ID"] = Self.identifier(previous: document.value("ID", in: t)?.arrayValue.map { .array($0.map(document.resolve)) }, seed: out)
         trailer["Prev"] = .integer(file.lastSectionOffset)
 
         let useStream = file.lastSectionKind == .stream
@@ -46,7 +60,8 @@ struct IncrementalWriter {
         if useStream {
             let number = document.reserveNumber()
             entries[number] = .used(offset: sectionOffset, generation: 0)
-            let size = max(document.size, file.size)
+            // One more than the highest number in the file (Table 15).
+            let size = max((entries.keys.max() ?? 0) + 1, file.size)
             let maxOffset = sectionOffset
             var width = 1
             while maxOffset >> (8 * width) > 0 { width += 1 }
@@ -79,14 +94,14 @@ struct IncrementalWriter {
                 for number in run {
                     switch entries[number]! {
                     case .used(let offset, let generation):
-                        out += Array(String(format: "%010d %05d n\r\n", offset, generation).utf8)
+                        out += Array(String(format: "%010ld %05ld n\r\n", offset, generation).utf8)
                     case .free(let next, let generation):
-                        out += Array(String(format: "%010d %05d f\r\n", next, generation).utf8)
+                        out += Array(String(format: "%010ld %05ld f\r\n", next, generation).utf8)
                     }
                 }
             }
             var d = PDFDictionary()
-            d["Size"] = .integer(max(document.size, file.size))
+            d["Size"] = .integer(max((entries.keys.max() ?? 0) + 1, file.size))
             for (key, value) in trailer { d[key] = value }
             out += Array("trailer\n".utf8)
             Serializer.write(.dictionary(d), to: &out)
@@ -124,7 +139,8 @@ struct Rewriter {
     let source: Document
     let version: String
 
-    func write() -> [UInt8] {
+    /// Throws if an object to write can't be read: the new file would lose it.
+    func write() throws -> [UInt8] {
         let trailer = source.trailer
         var numbers: [Int: Int] = [:] // old → new
         var order: [ObjectID] = []
@@ -146,6 +162,7 @@ struct Rewriter {
         if let info = trailer["Info"] { visit(info) }
         var i = 0
         while i < queue.count {
+            try source.requireReadable(.reference(queue[i]))
             visit(source.object(queue[i]))
             i += 1
         }
@@ -173,7 +190,7 @@ struct Rewriter {
         }
         let tableOffset = out.count
         out += Array("xref\n0 \(order.count + 1)\n0000000000 65535 f\r\n".utf8)
-        for offset in offsets { out += Array(String(format: "%010d 00000 n\r\n", offset).utf8) }
+        for offset in offsets { out += Array(String(format: "%010ld 00000 n\r\n", offset).utf8) }
         var d = PDFDictionary()
         d["Size"] = .integer(order.count + 1)
         if let root = trailer["Root"] { d["Root"] = renumber(root) }

@@ -113,6 +113,76 @@ enum StoreKeys {
         }
     }
 
+    /// What an edit of a stand-in makes of the file's dictionary `file`: `edited` (`write`
+    /// of the stand-in) where that differs from `unedited` (`write` of the stand-in as it
+    /// was), and the file's own values elsewhere. PDFKit's properties can't say all that a
+    /// file can (a CMYK colour, a line's /Slash end, an icon of another app's), and what the
+    /// edit didn't touch must stay as it was.
+    static func merging(_ edited: PDFDictionary, unedited: PDFDictionary, into file: PDFDictionary) -> PDFDictionary {
+        var out = edited
+        func changed(_ keys: PDFName...) -> Bool { keys.contains { edited[$0] != unedited[$0] } }
+        if !changed("Subtype") {
+            // (The app's own keys are always as it writes them now.)
+            for key in Set(file.keys + edited.keys) where !isAppKey(key.string) && !changed(key) { out[key] = file[key] }
+            // Keys that say one thing together.
+            if changed("PostillaOpacity", "PostillaFillOpacity") { out["CA"] = edited["CA"] }
+            if changed("BS", "PostillaNoOutline") {
+                out["BS"] = edited["BS"]
+                out["Border"] = edited["Border"]
+            }
+            // Moved, not resized: by as much (a note's icon is shown in a size of its own).
+            if let from = unedited["Rect"]?.rectValue, let to = edited["Rect"]?.rectValue, let rect = file["Rect"]?.rectValue,
+               changed("Rect"), abs(from.width - to.width) < 0.01, abs(from.height - to.height) < 0.01 {
+                out["Rect"] = .rect(rect.offsetBy(dx: to.minX - from.minX, dy: to.minY - from.minY))
+            }
+            // One end of a line changed: the other as it was.
+            if changed("LE"), let ends = file["LE"]?.arrayValue, ends.count == 2 {
+                let none: [PDFObject] = [.name("None"), .name("None")]
+                let was = unedited["LE"]?.arrayValue ?? none
+                var now = edited["LE"]?.arrayValue ?? none
+                for i in 0..<2 where now[i] == was[i] { now[i] = ends[i] }
+                out["LE"] = now == none ? nil : .array(now)
+            }
+        }
+        // Rich text is the old text, in its old font (12.5.6.2, 12.5.6.6).
+        if changed("Subtype", "Contents", "DA") {
+            out["RC"] = nil
+            out["DS"] = nil
+        }
+        return out
+    }
+
+    /// Whether an edit leaves an annotation looking as it did, but for its place: its
+    /// drawing is kept then, another app's included (a reader fits it to its /Rect, 12.5.5).
+    static func keepsDrawing(_ edited: PDFDictionary, unedited: PDFDictionary) -> Bool {
+        var same: Set<PDFName> = ["Rect", "L", "InkList", "QuadPoints", "NM", "IT", "RT", "IRT"]
+        if edited.name("Subtype") != "FreeText" { same.insert("Contents") }
+        guard Set(edited.keys + unedited.keys).allSatisfy({ same.contains($0) || edited[$0] == unedited[$0] }) else { return false }
+        guard let from = unedited["Rect"]?.rectValue, let to = edited["Rect"]?.rectValue,
+              abs(from.width - to.width) < 0.01, abs(from.height - to.height) < 0.01 else { return false }
+        let move = [Double(to.minX - from.minX), Double(to.minY - from.minY)]
+        func moved(_ a: PDFObject?, _ b: PDFObject?) -> Bool {
+            let old = a?.arrayValue ?? [], new = b?.arrayValue ?? []
+            guard old.count == new.count else { return false }
+            return zip(old, new).enumerated().allSatisfy { i, pair in
+                if let x = pair.0.numberValue, let y = pair.1.numberValue { return abs(y - x - move[i % 2]) < 0.02 }
+                return moved(pair.0, pair.1)
+            }
+        }
+        return (["L", "InkList", "QuadPoints"] as [PDFName]).allSatisfy { moved(unedited[$0], edited[$0]) }
+    }
+
+    /// The annotation's normal drawing, the one for its state if it has several.
+    static func drawing(of d: PDFDictionary, in document: Document) -> ObjectID? {
+        guard var n = d["AP"]?.dictionaryValue?["N"] else { return nil }
+        if case .dictionary(let states) = document.resolve(n) {
+            guard let state = d.name("AS"), let drawing = states[state] else { return nil }
+            n = drawing
+        }
+        guard case .reference(let id) = n, document.object(id).streamValue != nil else { return nil }
+        return id
+    }
+
     private static func bare(_ name: String) -> String { name.hasPrefix("/") ? String(name.dropFirst()) : name }
 
     /// A Replace mark's keys onto its stand-ins, as PDFKit holds them for its own
@@ -160,20 +230,27 @@ enum StoreKeys {
         }
         switch annotation.subtype {
         case "Square", "Circle":
-            return try Appearance.drawShape(annotation, lineOpacity: d.number("PostillaOpacity") ?? 1,
-                                            fillOpacity: d.number("PostillaFillOpacity") ?? 1, in: document)
+            return try Appearance.drawShape(annotation, lineOpacity: d.number("PostillaOpacity") ?? annotation.opacity ?? 1,
+                                            fillOpacity: d.number("PostillaFillOpacity") ?? annotation.opacity ?? 1, in: document)
         case "Text":
             // Postilla's post-it, as it shows notes (upright in the annotation's own space).
             return try imported(StoreAnnotation.picture(of: shown.bounds) {
                 StickyNoteDrawing.drawPostIt(in: shown.bounds, color: shown.color, context: $0)
             })
         case "FreeText":
-            return try imported(StoreAnnotation.picture(of: shown.bounds) { TextBoxDrawing.draw(shown, in: $0) })
+            // Postilla's text boxes have no border; another app's keeps its own.
+            let border = d["BS"]?.dictionaryValue?.number("W") ?? 0
+            return try imported(StoreAnnotation.picture(of: shown.bounds) { context in
+                TextBoxDrawing.draw(shown, in: context)
+                guard border > 0 else { return }
+                context.setStrokeColor(shown.textColor.cgColor)
+                context.stroke(shown.bounds.insetBy(dx: border / 2, dy: border / 2), width: border)
+            })
         case "Stamp":
             // Placed here: Postilla draws it. Otherwise (moved, resized, its note changed) it
             // keeps its drawing, which a reader fits to its new /Rect (12.5.5).
             if shown is StampAnnotation { return try imported(StoreAnnotation.pdfKitPicture(of: shown)) }
-            if case .reference(let drawing)? = d["AP"]?.dictionaryValue?["N"] { return drawing }
+            if let drawing = drawing(of: d, in: document) { return drawing }
             return try imported(StoreAnnotation.pdfKitPicture(of: shown))
         default:
             // Squiggly underlines (and carets) PDFKit doesn't draw: Postilla's own drawing,
@@ -299,14 +376,18 @@ extension EditorState {
         do {
             let change = try store.edit { doc in
                 let filePage = Palimpsest.Page(document: doc, id: pageID)
-                var d = doc.object(standIn.objectID).dictionaryValue ?? [:]
-                let before = d
-                StoreKeys.write(standIn, into: &d)
-                if let caret = Self.replacedBy(standIn, on: page) { d["IRT"] = .reference(caret) }
-                guard d != before else { return }
-                var annotation = Annotation(id: standIn.objectID, dictionary: d)
+                let file = doc.object(standIn.objectID).dictionaryValue.map(doc.directValues) ?? [:]
+                var unedited = file, edited = file
+                StoreKeys.write(store.unedited(standIn, dictionary: file), into: &unedited)
+                StoreKeys.write(standIn, into: &edited)
+                if let caret = Self.replacedBy(standIn, on: page) { edited["IRT"] = .reference(caret) }
+                guard edited != unedited else { return }
+                var annotation = Annotation(id: standIn.objectID, dictionary: StoreKeys.merging(edited, unedited: unedited, into: file))
                 annotation.setModified()
-                annotation.setAppearance(normal: try StoreKeys.draw(annotation, as: standIn, in: doc))
+                if StoreKeys.drawing(of: file, in: doc) == nil || !StoreKeys.keepsDrawing(edited, unedited: unedited) {
+                    annotation.setAppearance(normal: try StoreKeys.draw(annotation, as: standIn, in: doc))
+                    annotation.dictionary["AS"] = nil // one drawing, not one by state
+                }
                 try filePage.setAnnotation(annotation)
             }
             guard !change.isEmpty else { return }

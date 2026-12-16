@@ -53,6 +53,19 @@ extension Document {
         }
     }
 
+    /// Throws if the page tree lists something that isn't among `pageIDs` because it can't
+    /// be read, or isn't an object of its own: a new page tree would lose it.
+    func requireWholePageTree() throws {
+        for node in try [pageTreeRoot] + pageTreeNodes().map(reference(to:)) {
+            guard let d = object(node).dictionaryValue else { continue }
+            try requireReadable(d["Kids"])
+            for kid in resolve(d["Kids"] ?? .null).arrayValue ?? [] {
+                try requireReadable(kid)
+                if kid.dictionaryValue != nil { throw PalimpsestError.badObject(node, "a page in it has no object of its own") }
+            }
+        }
+    }
+
     public var pageCount: Int { get throws { try pageIDs.count } }
 
     public func page(at index: Int) throws -> Page {
@@ -127,22 +140,37 @@ public struct Page {
         get throws { try annotationIDs.map(annotation) }
     }
 
+    /// The annotation `id`, with its values that the file gives by reference in place
+    /// (`directValues`).
     public func annotation(_ id: ObjectID) throws -> Annotation {
         guard let d = document.object(id).dictionaryValue else { throw PalimpsestError.badObject(id, "not an annotation") }
-        return Annotation(id: id, dictionary: d)
+        return Annotation(id: id, dictionary: document.directValues(of: d))
     }
 
     /// Replaces the page's /Annots with `ids`, where it is: in the page or in the array
-    /// object it refers to. Entries that aren't references are kept at the end.
+    /// object it refers to. Entries that aren't references stay after the annotation they
+    /// follow.
     func setAnnotationIDs(_ ids: [ObjectID]) throws {
         var page = try dictionary
         let current = page["Annots"]
-        let direct = (document.resolve(current ?? .null).arrayValue ?? []).filter { $0.referenceValue == nil }
-        let array = PDFObject.array(ids.map { .reference($0) } + direct)
+        try document.requireReadable(current)
+        let kept = Set(ids.map(\.number))
+        var direct: [Int: [PDFObject]] = [:] // by the annotation they follow, 0 for none
+        var previous = 0
+        for entry in document.resolve(current ?? .null).arrayValue ?? [] {
+            if let number = entry.referenceValue?.number {
+                if kept.contains(number) { previous = number }
+            } else {
+                direct[previous, default: []].append(entry)
+            }
+        }
+        var entries = direct[0] ?? []
+        for id in ids { entries += [.reference(id)] + (direct.removeValue(forKey: id.number) ?? []) }
+        let array = PDFObject.array(entries)
         if case .reference(let arrayID)? = current, document.object(arrayID).arrayValue != nil {
             document.set(arrayID, to: array)
         } else {
-            page["Annots"] = ids.isEmpty && direct.isEmpty ? nil : array
+            page["Annots"] = entries.isEmpty ? nil : array
             document.set(id, to: .dictionary(page))
         }
     }

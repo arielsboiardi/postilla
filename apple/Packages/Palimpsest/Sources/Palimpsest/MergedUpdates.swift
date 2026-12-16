@@ -52,6 +52,7 @@ extension Document {
                     throw PalimpsestError.unsupported("object \(number) was given a new generation")
                 }
                 let value = after.object(number: number)
+                try after.requireReadable(.reference(ObjectID(number, now.generation)))
                 // The updates' own cross-reference streams and object streams aren't objects
                 // of the document: the merged update writes its own.
                 if Self.isCrossReferenceStream(value) { continue }

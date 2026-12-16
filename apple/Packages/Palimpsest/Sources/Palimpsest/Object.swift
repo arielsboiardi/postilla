@@ -179,8 +179,10 @@ public struct PDFStream: Hashable, Sendable {
         }
     }
 
-    /// The data with its filters undone. Palimpsest decodes FlateDecode (with PNG and
-    /// TIFF predictors) only; other filters throw `PalimpsestError.unsupported`.
+    /// The data with its filters undone. Palimpsest decodes FlateDecode and LZWDecode
+    /// (with PNG and TIFF predictors), ASCIIHexDecode, ASCII85Decode and RunLengthDecode;
+    /// other filters, and ones that are references, throw `PalimpsestError.unsupported`
+    /// (`ObjectSource.decodedData(of:)` follows references). Data cut short throws too.
     public func decodedData() throws -> Data {
         try Filters.decode(encodedData, dictionary: dictionary)
     }
@@ -241,9 +243,11 @@ public indirect enum PDFObject: Hashable, Sendable {
     public static func date(_ date: Date) -> PDFObject { .string(PDFString(date: date)) }
     /// An array of numbers, written as integers when they are whole.
     public static func numbers(_ values: [Double]) -> PDFObject { .array(values.map(number)) }
-    /// A number, written as an integer when it's whole.
+    /// A number an app computed, rounded to 6 decimals, and an integer when it's whole.
     public static func number(_ value: Double) -> PDFObject {
-        value == value.rounded() && abs(value) < 1e15 ? .integer(Int(value)) : .real(value)
+        guard value.isFinite else { return .integer(0) }
+        let value = abs(value) < 1e9 ? (value * 1e6).rounded() / 1e6 : value
+        return value == value.rounded() && abs(value) < 1e15 ? .integer(Int(value)) : .real(value)
     }
     /// A rectangle (7.9.5): [llx lly urx ury].
     public static func rect(_ rect: CGRect) -> PDFObject {

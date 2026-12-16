@@ -728,6 +728,66 @@ final class StoreEditsTests: XCTestCase {
         XCTAssertNotNil(d["AP"], "an edit draws it")
     }
 
+    /// What PDFKit's properties can't hold stays as the file has it when something else is
+    /// edited: another app's line ends, colours, icons and drawings.
+    func testEditsKeepWhatTheyDontChange() throws {
+        let document = try Palimpsest.Document(data: Data(contentsOf: SaveIntegrityTests.data.appendingPathComponent("readme-example.pdf")))
+        let filePage = try document.page(at: 0)
+        let drawing = Appearance.form(bbox: CGRect(x: 0, y: 0, width: 100, height: 40), content: Data("1 0 0 rg 10 10 20 20 re f".utf8), in: document)
+        func add(_ subtype: PDFName, _ keys: PDFDictionary) throws -> ObjectID {
+            var d: PDFDictionary = ["Type": .name("Annot"), "Subtype": .name(subtype), "Rect": .rect(CGRect(x: 100, y: 300, width: 100, height: 40)),
+                                    "F": .integer(4), "AP": .dictionary(["N": .reference(drawing)])]
+            for (key, value) in keys { d[key] = value }
+            return try filePage.addAnnotation(d)
+        }
+        let cmyk = PDFObject.numbers([0.1, 0.9, 0.2, 0.05])
+        let line = try add("Line", ["L": .numbers([110, 310, 190, 330]), "LE": .array([.name("Slash"), .name("ROpenArrow")]), "C": cmyk,
+                                    "CA": .number(0.5), "BS": .dictionary(["W": .integer(3), "S": .name("S")])])
+        let note = try add("Text", ["Name": .name("Acme_Pin"), "Contents": .text("old"), "RC": .text("<body><p>old</p></body>"), "C": .numbers([0.5])])
+        let box = try add("FreeText", ["DA": .string(PDFString(bytes: Array("/Helv 12 Tf 0 g".utf8))), "Contents": .text("box"), "RC": .text("<body><p>box</p></body>"),
+                                       "BS": .dictionary(["W": .integer(2)])])
+        let area = try add("Square", ["C": cmyk, "IC": .numbers([0.3]), "BE": .dictionary(["S": .name("C"), "I": .integer(1)])])
+        let session = try Session(data: document.savedData())
+        let editor = session.editor
+        func now(_ id: ObjectID) throws -> PDFDictionary { try XCTUnwrap(session.store.document.object(id).dictionaryValue) }
+        func standIn(_ id: ObjectID) throws -> StoreAnnotation { try XCTUnwrap(session.store.standIn(for: id)) }
+
+        // Moved: only the place changes, and each keeps its drawing.
+        for id in [line, note, box, area] {
+            let before = try now(id)
+            session.step { editor.edit((try? standIn(id))!, actionName: "Move") { $0.bounds = $0.bounds.offsetBy(dx: 15, dy: 5) } }
+            let after = try now(id)
+            XCTAssertEqual(after["Rect"]?.rectValue, CGRect(x: 115, y: 305, width: 100, height: 40))
+            for key in Set(before.keys + after.keys) where !["Rect", "L", "M"].contains(key) && !key.string.hasPrefix("Postilla") {
+                XCTAssertEqual(after[key], before[key], "/\(key.string) of \(before.name("Subtype")!.string)")
+            }
+        }
+        XCTAssertEqual(try now(line)["L"], .numbers([125, 315, 205, 335]))
+
+        // Recoloured: the new colour and drawing, the rest the file's.
+        session.step { editor.edit((try? standIn(line))!, actionName: "Colour") { $0.setColor(.systemGreen) } }
+        XCTAssertNotEqual(try now(line)["C"], cmyk)
+        XCTAssertEqual(try now(line)["LE"], .array([.name("Slash"), .name("ROpenArrow")]))
+        XCTAssertNotEqual(try now(line)["AP"]?.dictionaryValue?["N"], .reference(drawing))
+        // One end changed: the other stays.
+        session.step { editor.edit((try? standIn(line))!, actionName: "Arrow") { $0.endLineStyle = .closedArrow } }
+        XCTAssertEqual(try now(line)["LE"], .array([.name("Slash"), .name("ClosedArrow")]))
+        // Another opacity replaces the file's.
+        session.step { editor.edit((try? standIn(line))!, actionName: "Opacity") { $0.setOpacity(0.8) } }
+        XCTAssertNil(try now(line)["CA"])
+        XCTAssertEqual(try now(line).number("PostillaOpacity") ?? 0, 0.8, accuracy: 0.001)
+
+        // Another text: the rich text of the old one goes, the icon stays.
+        session.step { editor.setNote("new", of: (try? standIn(note))!) }
+        XCTAssertEqual(try now(note)["Contents"]?.textValue, "new")
+        XCTAssertNil(try now(note)["RC"])
+        XCTAssertEqual(try now(note).name("Name"), "Acme_Pin")
+        XCTAssertEqual(try now(note)["C"], .numbers([0.5]))
+
+        let saved = try session.save(as: "readme-example store kept.pdf")
+        XCTAssertTrue(saved.incremental, saved.whyWhole ?? "")
+    }
+
     /// What an update writes that nothing uses: objects nothing the file uses refers to,
     /// and streams with the same bytes as another it adds.
     static func waste(in saved: Data, after original: Data) throws -> (unreferenced: [Int], repeated: Int) {

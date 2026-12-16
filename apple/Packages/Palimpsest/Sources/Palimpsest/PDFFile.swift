@@ -41,6 +41,12 @@ public final class PDFFile {
     public private(set) var lastSectionKind: SectionKind = .table
     /// Where the newest section starts: what "startxref" says.
     public private(set) var lastSectionOffset: Int = 0
+    /// Where the file's offsets count from: its "%PDF-", which other data may come before
+    /// (7.5.2). 0 for a file whose offsets count from its first byte. `entries` are
+    /// positions in `data`, this included.
+    public private(set) var origin = 0
+    /// The object the newest entry for object 0 names: the first free one (7.5.4).
+    private(set) var freeListHead = 0
     /// The cross-reference was damaged and had to be rebuilt by scanning the file.
     public private(set) var wasRepaired = false
     /// What was wrong and worked around, for logging.
@@ -50,20 +56,53 @@ public final class PDFFile {
 
     private(set) var entries: [Int: XrefEntry] = [:]
     private var cache: [Int: PDFObject] = [:]
-    private var objectStreams: [Int: [Int: PDFObject]] = [:]
+    private var objectStreams: [Int: ObjectStream] = [:]
     private var loading: Set<Int> = []
+    private var headerPosition = 0
+    /// Objects the file has whose syntax can't be read. They read as null, but aren't: a
+    /// file written without them would lose them (see `isUnreadable`).
+    private(set) var unreadable: Set<Int> = []
+
+    /// No object number or count in a file is higher than this: more would be damage.
+    static let maximumObjectNumber = 1 << 31
+
+    /// What an object stream holds: its objects, and those in it that can't be read.
+    private struct ObjectStream {
+        var objects: [Int: PDFObject] = [:]
+        var unreadable: Set<Int> = []
+        /// Nothing in it can be told: it's missing, or its data can't be decoded.
+        var isUnreadable = false
+    }
 
     public init(data: Data) throws {
         self.data = data
         bytes = [UInt8](data)
         readHeader()
         do {
-            try readCrossReferences()
-            try check()
+            do { try readStructure(from: 0) } catch {
+                // Offsets count from the header, which needn't be at the start (7.5.2).
+                guard headerPosition > 0 else { throw error }
+                try readStructure(from: headerPosition)
+            }
         } catch {
             warnings.append("cross-reference unreadable (\(error)); scanning the file")
             try repair()
         }
+    }
+
+    private func readStructure(from origin: Int) throws {
+        self.origin = origin
+        trailer = [:]
+        entries = [:]
+        forgetObjects()
+        try readCrossReferences()
+        try check()
+    }
+
+    private func forgetObjects() {
+        cache = [:]
+        objectStreams = [:]
+        unreadable = []
     }
 
     /// The file has an /Encrypt dictionary. Palimpsest v1 reads its structure but writes
@@ -72,7 +111,8 @@ public final class PDFFile {
 
     /// One more than the highest object number in use or listed (/Size).
     public var size: Int {
-        max(trailer.integer("Size") ?? 0, (entries.keys.max() ?? 0) + 1)
+        let listed = trailer.integer("Size") ?? 0
+        return max(listed <= Self.maximumObjectNumber ? listed : 0, (entries.keys.max() ?? 0) + 1)
     }
 
     /// The numbers of all objects in use.
@@ -94,6 +134,12 @@ public final class PDFFile {
     /// generation isn't checked: damaged files often get it wrong.
     public func object(_ id: ObjectID) -> PDFObject { object(number: id.number) }
 
+    /// Whether the file has object `id` but it can't be read: it reads as null.
+    public func isUnreadable(_ id: ObjectID) -> Bool {
+        _ = object(id)
+        return unreadable.contains(id.number)
+    }
+
     public func object(number: Int) -> PDFObject {
         if let cached = cache[number] { return cached }
         guard let entry = entries[number], !loading.contains(number) else { return .null }
@@ -105,15 +151,18 @@ public final class PDFFile {
         case .inUse(let offset, _):
             if let (id, parsed) = try? parse(at: offset), id.number == number {
                 value = parsed
-            } else if !wasRepaired {
-                warnings.append("object \(number) isn't at \(offset); scanning the file")
-                if (try? repair()) != nil, let again = entries[number], case .inUse(let o, _) = again,
-                   let (id, parsed) = try? parse(at: o), id.number == number {
-                    value = parsed
-                }
+            } else {
+                unreadable.insert(number)
+                warnings.append("object \(number), at \(offset), can't be read")
             }
-        case .compressed(let stream, _):
-            value = compressedObject(number, in: stream) ?? .null
+        case .compressed(let streamNumber, _):
+            let stream = objectStream(streamNumber)
+            if let found = stream.objects[number] {
+                value = found
+            } else if stream.isUnreadable || stream.unreadable.contains(number) {
+                unreadable.insert(number)
+                warnings.append("object \(number), in object stream \(streamNumber), can't be read")
+            }
         }
         cache[number] = value
         return value
@@ -136,39 +185,99 @@ public final class PDFFile {
         var parser = Parser(bytes: bytes, position: offset, resolveLength: { [unowned self] id in
             self.resolve(.reference(id)).integerValue
         })
-        return try parser.parseIndirectObject()
+        let result = try parser.parseIndirectObject()
+        for what in parser.tolerated { warnings.append("object \(result.0.number): \(what)") }
+        return result
     }
 
-    private func compressedObject(_ number: Int, in streamNumber: Int) -> PDFObject? {
-        if objectStreams[streamNumber] == nil {
-            objectStreams[streamNumber] = (try? readObjectStream(streamNumber)) ?? [:]
-        }
-        return objectStreams[streamNumber]?[number]
+    private func objectStream(_ number: Int) -> ObjectStream {
+        if let known = objectStreams[number] { return known }
+        let stream = (try? readObjectStream(number)) ?? ObjectStream(isUnreadable: true)
+        objectStreams[number] = stream
+        return stream
     }
 
     /// The objects of an object stream (7.5.7), by number.
-    private func readObjectStream(_ number: Int) throws -> [Int: PDFObject] {
+    private func readObjectStream(_ number: Int) throws -> ObjectStream {
         guard case .stream(let stream) = object(number: number) else {
             throw PalimpsestError.malformed("object stream \(number) is missing")
         }
-        let decoded = [UInt8](try stream.decodedData())
-        let count = stream.dictionary.integer("N") ?? 0
-        let first = stream.dictionary.integer("First") ?? 0
-        guard count >= 0, first >= 0, first <= decoded.count else { throw PalimpsestError.malformed("bad object stream \(number)") }
+        // Its values may be references, as any stream's.
+        let (data, complete) = try Filters.decoding(stream.encodedData, dictionary: resolvingFilters(stream.dictionary))
+        let decoded = [UInt8](data)
+        guard let count = value("N", in: stream.dictionary)?.integerValue,
+              let first = value("First", in: stream.dictionary)?.integerValue,
+              count >= 0, first >= 0, first <= decoded.count else { throw PalimpsestError.malformed("bad object stream \(number)") }
         var header = Parser(bytes: decoded, position: 0)
         var pairs: [(Int, Int)] = []
         for _ in 0..<count {
             guard case .integer(let n) = try header.nextToken(), case .integer(let o) = try header.nextToken() else { break }
             pairs.append((n, o))
         }
-        var objects: [Int: PDFObject] = [:]
-        for (n, o) in pairs {
+        var result = ObjectStream()
+        for (n, o) in pairs where result.objects[n] == nil {
+            guard o >= 0, o < decoded.count - first else { result.unreadable.insert(n); continue }
             var parser = Parser(bytes: decoded, position: first + o)
-            guard first + o < decoded.count, let value = try? parser.parseObject() else { continue }
-            if objects[n] == nil { objects[n] = value }
+            if let value = try? parser.parseObject(), complete || parser.position < decoded.count {
+                result.objects[n] = value
+                for what in parser.tolerated { warnings.append("object \(n): \(what)") }
+            } else {
+                result.unreadable.insert(n)
+            }
         }
-        return objects
+        if !complete {
+            warnings.append("object stream \(number) is cut short")
+            if pairs.count < count { throw PalimpsestError.malformed("object stream \(number) is cut short") }
+        }
+        return result
     }
+
+    /// The numbers that references in the file name but that no object has (7.3.10: they
+    /// are null). A new object mustn't take one, or the file's references would become
+    /// references to it. Found by looking for "n g R" in the file's bytes and its object
+    /// streams; what only looks like a reference, in a picture's data say, does no harm.
+    private(set) lazy var danglingNumbers: Set<Int> = {
+        var found = Set<Int>()
+        func scan(_ bytes: [UInt8]) {
+            bytes.withUnsafeBufferPointer { buffer in
+                guard let base = buffer.baseAddress else { return }
+                var from = 0
+                while from < buffer.count, let hit = memchr(base + from, 0x52, buffer.count - from) {
+                    let at = base.distance(to: hit.assumingMemoryBound(to: UInt8.self))
+                    from = at + 1
+                    if from < buffer.count, Bytes.isRegular(buffer[from]) { continue }
+                    var i = at - 1
+                    func skipSpace() -> Bool {
+                        let start = i
+                        while i >= 0, Bytes.isWhitespace(buffer[i]) { i -= 1 }
+                        return i < start
+                    }
+                    func digits() -> Int? {
+                        var value = 0, scale = 1, count = 0
+                        while i >= 0, Bytes.isDigit(buffer[i]), count < 11 {
+                            value += Int(buffer[i] - 0x30) * scale
+                            scale *= 10
+                            count += 1
+                            i -= 1
+                        }
+                        return count > 0 ? value : nil
+                    }
+                    guard skipSpace(), digits() != nil, skipSpace(), let number = digits() else { continue }
+                    if number > 0, entries[number] == nil { found.insert(number) }
+                }
+            }
+        }
+        scan(bytes)
+        let streams = Set(entries.values.compactMap { entry -> Int? in
+            if case .compressed(let stream, _) = entry { return stream } else { return nil }
+        })
+        for number in streams {
+            guard case .stream(let s) = object(number: number),
+                  let data = try? Filters.decoding(s.encodedData, dictionary: resolvingFilters(s.dictionary)).data else { continue }
+            scan([UInt8](data))
+        }
+        return found
+    }()
 
     // MARK: Cross-reference sections
 
@@ -179,6 +288,7 @@ public final class PDFFile {
             while end < bytes.count && end < at + 12 && (Bytes.isDigit(bytes[end]) || bytes[end] == 0x2E) { end += 1 }
             let version = String(decoding: bytes[(at + 5)..<end], as: UTF8.self)
             if !version.isEmpty { headerVersion = version }
+            headerPosition = at
         }
     }
 
@@ -190,9 +300,11 @@ public final class PDFFile {
         var parser = Parser(bytes: bytes, position: keyword + 9)
         guard case .integer(let offset) = try parser.nextToken() else { throw PalimpsestError.malformed("bad startxref") }
         lastSectionOffset = offset
+        freeListHead = 0
+        sawObjectZero = false
 
         var visited = Set<Int>()
-        var next: Int? = offset
+        var next: Int? = position(offset)
         var newest = true
         while let at = next {
             guard at >= 0, at < bytes.count, !visited.contains(at) else {
@@ -211,9 +323,23 @@ public final class PDFFile {
                     trailer[key] = value
                 }
             }
-            next = sectionTrailer.integer("Prev")
+            next = sectionTrailer.integer("Prev").map(position)
         }
         for key in Self.structuralKeys where key != "Size" { trailer[key] = nil }
+    }
+
+    /// Where in the bytes an offset the file gives is; -1 if outside.
+    private func position(_ offset: Int) -> Int {
+        offset >= 0 && offset <= bytes.count - origin ? offset + origin : -1
+    }
+
+    private var sawObjectZero = false
+
+    /// The newest entry for object 0 heads the list of free objects (7.5.4).
+    private func noteObjectZero(next: Int) {
+        guard !sawObjectZero else { return }
+        sawObjectZero = true
+        freeListHead = next
     }
 
     /// Trailer keys that describe one section, not the document.
@@ -231,20 +357,22 @@ public final class PDFFile {
                 let token = try parser.nextToken()
                 if case .keyword("trailer") = token { break }
                 guard case .integer(let first) = token, case .integer(let count) = try parser.nextToken(), first >= 0,
-                      count >= 0 else {
+                      first <= Self.maximumObjectNumber, count >= 0, count <= Self.maximumObjectNumber else {
                     parser.position = save
                     throw PalimpsestError.malformed("bad cross-reference table at \(offset)")
                 }
                 for k in 0..<count {
                     guard case .integer(let value) = try parser.nextToken(),
-                          case .integer(let generation) = try parser.nextToken(),
+                          case .integer(let listed) = try parser.nextToken(),
                           case .keyword(let type) = try parser.nextToken() else {
                         throw PalimpsestError.malformed("bad cross-reference entry at \(parser.position)")
                     }
                     let number = first + k
+                    let generation = min(max(listed, 0), 65535)
                     if type == "n" {
-                        tableEntries.append((number, .inUse(offset: value, generation: generation)))
+                        tableEntries.append((number, .inUse(offset: position(value), generation: generation)))
                     } else if type == "f" {
+                        if number == 0 { noteObjectZero(next: value) }
                         tableEntries.append((number, .free(generation: generation)))
                     } else {
                         throw PalimpsestError.malformed("bad cross-reference entry type '\(type)'")
@@ -255,18 +383,24 @@ public final class PDFFile {
                 throw PalimpsestError.malformed("bad trailer at \(offset)")
             }
             var kind = SectionKind.table
-            // Hybrid file (7.5.8.4): the stream's entries come before the table's.
+            // Hybrid file (7.5.8.4): an object is looked for in the table, then in the
+            // stream. But one the table marks free and the stream has is the stream's:
+            // that is how the table hides it from readers that don't know the stream.
+            func add(free: Bool) {
+                for (number, entry) in tableEntries where number > 0 && entries[number] == nil {
+                    if case .free = entry { if free { entries[number] = entry } } else if !free { entries[number] = entry }
+                }
+            }
+            add(free: false)
             if let streamOffset = sectionTrailer.integer("XRefStm") {
                 kind = .hybrid
-                if let (_, value) = try? parse(at: streamOffset), case .stream(let stream) = value {
+                if let (_, value) = try? parse(at: position(streamOffset)), case .stream(let stream) = value {
                     try addStreamEntries(stream)
                 } else {
                     warnings.append("/XRefStm \(streamOffset) is unreadable")
                 }
             }
-            for (number, entry) in tableEntries where number > 0 && entries[number] == nil {
-                entries[number] = entry
-            }
+            add(free: true)
             return (sectionTrailer, kind)
         }
         parser.position = save
@@ -285,7 +419,7 @@ public final class PDFFile {
               widths.allSatisfy({ $0 >= 0 && $0 <= 8 }) else {
             throw PalimpsestError.malformed("bad /W in cross-reference stream")
         }
-        let data = [UInt8](try stream.decodedData())
+        let data = [UInt8](try Filters.decoding(stream.encodedData, dictionary: d).data)
         let size = d.integer("Size") ?? 0
         var ranges: [(Int, Int)] = []
         if let index = d["Index"]?.arrayValue?.compactMap(\.integerValue), index.count % 2 == 0 {
@@ -301,18 +435,20 @@ public final class PDFFile {
             return value
         }
         var row = 0
-        for (first, count) in ranges {
+        for (first, count) in ranges where first >= 0 && first <= Self.maximumObjectNumber && count <= Self.maximumObjectNumber {
             for k in 0..<max(0, count) {
                 guard row + rowLength <= data.count else { return }
                 let type = widths[0] == 0 ? 1 : field(row, 0, widths[0])
                 let two = field(row, widths[0], widths[1])
                 let three = field(row, widths[0] + widths[1], widths[2])
+                let generation = min(max(three, 0), 65535)
                 row += rowLength
                 let number = first + k
+                if number == 0, type == 0 { noteObjectZero(next: two) }
                 guard number > 0, entries[number] == nil else { continue }
                 switch type {
-                case 0: entries[number] = .free(generation: three)
-                case 1: entries[number] = .inUse(offset: two, generation: three)
+                case 0: entries[number] = .free(generation: generation)
+                case 1: entries[number] = .inUse(offset: position(two), generation: generation)
                 case 2: entries[number] = .compressed(stream: two, index: three)
                 default: break // unknown types are ignored (7.5.8.3)
                 }
@@ -320,11 +456,44 @@ public final class PDFFile {
         }
     }
 
-    /// The cross-reference must lead to a catalog.
+    /// The cross-reference must lead to a catalog, and to every object the document uses:
+    /// other readers rebuild it when it doesn't, so it's known to be damaged from the start.
+    /// (Wrong entries for objects nothing uses are common, and no reader meets them.)
     private func check() throws {
+        let wrong = Set(entries.compactMap { number, entry -> Int? in
+            if case .inUse(let offset, _) = entry, !startsObject(number, at: offset) { return number }
+            return nil
+        })
+        defer { if !wrong.isEmpty { forgetObjects() } }
+        if !wrong.isEmpty {
+            var seen = Set<Int>()
+            var queue = trailer.map(\.value)
+            while let value = queue.popLast() {
+                switch value {
+                case .reference(let id):
+                    guard seen.insert(id.number).inserted else { continue }
+                    if case .compressed(let stream, _)? = entries[id.number] { queue.append(.reference(ObjectID(stream))) }
+                    if wrong.contains(id.number) { throw PalimpsestError.malformed("object \(id.number) isn't where the cross-reference says") }
+                    queue.append(object(id))
+                case .array(let items): queue += items
+                case .dictionary(let d): d.forEach { queue.append($0.value) }
+                case .stream(let s): s.dictionary.forEach { queue.append($0.value) }
+                default: break
+                }
+            }
+        }
         guard let root = trailer.reference("Root"), resolve(.reference(root)).dictionaryValue != nil else {
             throw PalimpsestError.malformed("no catalog")
         }
+    }
+
+    /// Whether "number g obj" is at `offset`.
+    private func startsObject(_ number: Int, at offset: Int) -> Bool {
+        guard offset >= 0, offset < bytes.count else { return false }
+        var parser = Parser(bytes: bytes, position: offset)
+        guard case .integer(number)? = try? parser.nextToken(), case .integer? = try? parser.nextToken(),
+              case .keyword("obj")? = try? parser.nextToken() else { return false }
+        return true
     }
 
     // MARK: Repair
@@ -334,13 +503,16 @@ public final class PDFFile {
     /// "trailer" or cross-reference stream that names a catalog.
     private func repair() throws {
         wasRepaired = true
+        origin = 0
+        freeListHead = 0
+        trailer = [:]
         entries = [:]
-        cache = [:]
-        objectStreams = [:]
+        forgetObjects()
         var found: [Int: XrefEntry] = [:]
         var trailers: [PDFDictionary] = []
         var catalog: Int?
-        var objectStreamNumbers: [Int] = []
+        var foundAt: [Int: Int] = [:] // object number → where its newest copy is
+        var objectStreamPositions: [Int: Int] = [:]
         let objKeyword = Array("obj".utf8)
         let trailerKeyword = Array("trailer".utf8)
         var position = 0
@@ -353,12 +525,14 @@ public final class PDFFile {
                 continue
             }
             var parser = Parser(bytes: bytes, position: start, resolveLength: nil)
-            if let (id, value) = try? parser.parseIndirectObject() {
-                found[id.number] = .inUse(offset: start, generation: id.generation)
+            if let (id, value) = try? parser.parseIndirectObject(), id.number > 0, id.number <= Self.maximumObjectNumber {
+                found[id.number] = .inUse(offset: start, generation: min(id.generation, 65535))
+                foundAt[id.number] = start
+                objectStreamPositions[id.number] = nil
                 if let d = value.dictionaryValue {
                     if d.name("Type") == "Catalog" { catalog = id.number }
                     if d.name("Type") == "XRef", d["Root"] != nil { trailers.append(d) }
-                    if d.name("Type") == "ObjStm" { objectStreamNumbers.append(id.number) }
+                    if d.name("Type") == "ObjStm" { objectStreamPositions[id.number] = start }
                 }
                 position = max(parser.position, at + 3)
             } else {
@@ -367,13 +541,18 @@ public final class PDFFile {
         }
         scanTrailers(in: position..<bytes.count, keyword: trailerKeyword, into: &trailers)
         entries = found
-        // Objects in object streams, where no object of that number is in the file itself.
-        for streamNumber in objectStreamNumbers {
-            guard let objects = try? readObjectStream(streamNumber) else { continue }
-            objectStreams[streamNumber] = objects
-            for (index, number) in objects.keys.sorted().enumerated() where entries[number] == nil {
+        // Objects in object streams, oldest first: of the copies of an object, in the file
+        // itself or in a stream, the last in the file is the newest (7.5.6).
+        for (streamNumber, start) in objectStreamPositions.sorted(by: { $0.value < $1.value }) {
+            guard let stream = try? readObjectStream(streamNumber) else {
+                warnings.append("object stream \(streamNumber) can't be read")
+                continue
+            }
+            objectStreams[streamNumber] = stream
+            for (index, number) in stream.objects.keys.sorted().enumerated() where number > 0 && number <= Self.maximumObjectNumber && (foundAt[number] ?? -1) < start {
                 entries[number] = .compressed(stream: streamNumber, index: index)
-                if objects[number]?.dictionaryValue?.name("Type") == "Catalog" { catalog = number }
+                foundAt[number] = start
+                if stream.objects[number]?.dictionaryValue?.name("Type") == "Catalog" { catalog = number }
             }
         }
         var newTrailer: PDFDictionary = [:]
@@ -393,7 +572,7 @@ public final class PDFFile {
         trailer = newTrailer
         lastSectionKind = entries.values.contains { if case .compressed = $0 { return true } else { return false } }
             ? .stream : .table
-        cache = [:]
+        forgetObjects()
     }
 
     private func resolveDirect(_ number: Int) -> PDFObject? {

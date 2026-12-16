@@ -79,6 +79,9 @@ extension Document {
         guard indexes.allSatisfy({ sourcePages.indices.contains($0) }) else {
             throw PalimpsestError.noSuchPage(indexes.first { !sourcePages.indices.contains($0) } ?? -1)
         }
+        if Set(indexes).count < indexes.count {
+            return try importRepeatedPages(indexes, of: source, at: destination)
+        }
         let chosen = indexes.map { sourcePages[$0] }
         let root = try pageTreeRoot
         let importer = ObjectImporter(source: source, target: self)
@@ -112,6 +115,8 @@ extension Document {
             set(copy, to: .dictionary(copied))
         }
         importer.finish()
+        try importer.requireComplete()
+        adoptLayers(from: importer)
 
         // Annotations: drop tagged-structure links, fix links, gather fields.
         var droppedLinks: [ObjectID] = []
@@ -149,6 +154,98 @@ extension Document {
         order.insert(contentsOf: copies, at: min(max(0, destination), order.count))
         try rebuildPageTree(order)
         return PageImport(pageIDs: copies, droppedLinks: droppedLinks, renamedFields: renamed)
+    }
+
+    /// `importPages` when a page is asked for more than once: each time is an import of its
+    /// own, so that the copies share no annotation or field.
+    private func importRepeatedPages(_ indexes: [Int], of source: Document, at destination: Int) throws -> PageImport {
+        var rounds: [[(position: Int, index: Int)]] = []
+        var times: [Int: Int] = [:]
+        for (position, index) in indexes.enumerated() {
+            let round = times[index, default: 0]
+            times[index] = round + 1
+            if round == rounds.count { rounds.append([]) }
+            rounds[round].append((position, index))
+        }
+        let before = try pageIDs
+        var copies: [Int: ObjectID] = [:]
+        var dropped: [ObjectID] = [], renamed: [String: String] = [:]
+        for round in rounds {
+            let result = try importPages(round.map(\.index), of: source, at: try pageCount)
+            for (item, id) in zip(round, result.pageIDs) { copies[item.position] = id }
+            dropped += result.droppedLinks
+            renamed.merge(result.renamedFields) { $1 }
+        }
+        let inOrder = indexes.indices.compactMap { copies[$0] }
+        var order = before
+        order.insert(contentsOf: inOrder, at: min(max(0, destination), order.count))
+        try rebuildPageTree(order)
+        return PageImport(pageIDs: inOrder, droppedLinks: dropped, renamedFields: renamed)
+    }
+
+    /// Lists the layers (optional content groups, 8.11) that came with imported objects in
+    /// /OCProperties, each on or off as in their source: a layer not listed is drawn, and
+    /// would show what the source hides.
+    func adoptLayers(from importer: ObjectImporter) {
+        let source = importer.source
+        guard let sourceCatalog = source.catalogID.flatMap({ source.object($0).dictionaryValue }),
+              let theirs = source.value("OCProperties", in: sourceCatalog)?.dictionaryValue,
+              let catalogID, var catalog = object(catalogID).dictionaryValue else { return }
+        func references(_ key: PDFName, in d: PDFDictionary) -> [ObjectID] {
+            source.value(key, in: d)?.arrayValue?.compactMap(\.referenceValue) ?? []
+        }
+        var ours = value("OCProperties", in: catalog)?.dictionaryValue ?? ["OCGs": .array([])]
+        var groups = value("OCGs", in: ours)?.arrayValue ?? []
+        let known = Set(groups.compactMap { $0.referenceValue?.number })
+        let brought = references("OCGs", in: theirs).filter { importer.copies[$0.number].map { !known.contains($0.number) } ?? false }
+        guard !brought.isEmpty else { return }
+        let numbers = Set(brought.map(\.number))
+        groups += brought.map { .reference(importer.copies[$0.number]!) }
+        ours["OCGs"] = .array(groups)
+
+        /// `value` with only the layers brought here, under their new numbers; nil if it
+        /// has none.
+        func translated(_ value: PDFObject, depth: Int = 0) -> PDFObject? {
+            if case .reference(let id) = value, numbers.contains(id.number) { return .reference(importer.copies[id.number]!) }
+            guard depth < 16 else { return nil }
+            switch source.resolve(value) {
+            case .array(let items):
+                let kept = items.compactMap { translated($0, depth: depth + 1) }
+                // (A label alone, 8.11.4.3, names nothing.)
+                return kept.contains { $0.stringValue == nil } ? .array(kept) : nil
+            case .string(let label): return .string(label)
+            default: return nil
+            }
+        }
+        let theirSettings = source.value("D", in: theirs)?.dictionaryValue ?? [:]
+        var settings = value("D", in: ours)?.dictionaryValue ?? [:]
+        let on = Set(references("ON", in: theirSettings).map(\.number)), off = Set(references("OFF", in: theirSettings).map(\.number))
+        let startsOff = source.value("BaseState", in: theirSettings)?.nameValue == "OFF"
+        func append(_ items: [PDFObject], to key: PDFName) {
+            guard !items.isEmpty else { return }
+            settings[key] = .array((value(key, in: settings)?.arrayValue ?? []) + items)
+        }
+        for group in brought {
+            let isOff = off.contains(group.number) || (startsOff && !on.contains(group.number))
+            append([.reference(importer.copies[group.number]!)], to: isOff ? "OFF" : "ON")
+        }
+        for key: PDFName in ["Order", "RBGroups", "Locked"] {
+            if case .array(let items)? = theirSettings[key].flatMap({ translated($0) }) { append(items, to: key) }
+        }
+        // Layers that follow zooming, printing or exporting (8.11.4.4).
+        for item in source.value("AS", in: theirSettings)?.arrayValue ?? [] {
+            guard var usage = source.resolve(item).dictionaryValue, let layers = usage["OCGs"].flatMap({ translated($0) }) else { continue }
+            usage["OCGs"] = layers
+            for key in usage.keys where key != "OCGs" { usage[key] = source.value(key, in: usage) }
+            append([.dictionary(usage)], to: "AS")
+        }
+        ours["D"] = .dictionary(settings)
+        if case .reference(let id)? = catalog["OCProperties"], object(id).dictionaryValue != nil {
+            set(id, to: .dictionary(ours))
+        } else {
+            catalog["OCProperties"] = .dictionary(ours)
+            set(catalogID, to: .dictionary(catalog))
+        }
     }
 
     /// Outline items whose destination isn't one of the document's pages (after pages
@@ -203,6 +300,7 @@ extension Document {
     /// Makes the page tree one root node listing `order`. Pages that inherited an
     /// attribute from an inner node get it as their own first; inner nodes are freed.
     func rebuildPageTree(_ order: [ObjectID]) throws {
+        try requireWholePageTree()
         let root = try pageTreeRoot
         var inner = pageTreeNodes()
         inner.remove(root.number)

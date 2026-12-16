@@ -89,17 +89,36 @@ public final class EditableFile {
         page.addAnnotation(annotation)
         guard annotation is StoreAnnotation, let popup = annotation.popup else { return }
         page.removeAnnotation(popup)
+        // PDFKit takes the note's text away with its popup.
+        let contents = annotation.contents
         annotation.popup = nil
+        annotation.contents = contents
     }
 
     /// A stand-in for annotation `id`, showing it, not yet on a page.
     private func makeStandIn(for id: ObjectID) -> StoreAnnotation {
-        let dictionary = document.object(id).dictionaryValue ?? [:]
+        let dictionary = values(of: id)
         let rect = dictionary["Rect"]?.rectValue?.standardized ?? .zero
         let standIn = StoreAnnotation(id: id, subtype: dictionary.name("Subtype") ?? "Square", rect: rect)
         show(dictionary, on: standIn)
         standIns[id.number] = standIn
         return standIn
+    }
+
+    /// Annotation `id`'s dictionary, its values that the file gives by reference in place.
+    private func values(of id: ObjectID) -> PDFDictionary {
+        document.object(id).dictionaryValue.map(document.directValues) ?? [:]
+    }
+
+    /// The properties a stand-in had before an app edited them, on an annotation that is
+    /// on no page: what the file's dictionary `d` is shown as. An app tells by it which of
+    /// the stand-in's properties were changed.
+    public func unedited(_ standIn: StoreAnnotation, dictionary d: PDFDictionary) -> StoreAnnotation {
+        let original = StoreAnnotation(id: standIn.objectID, subtype: d.name("Subtype") ?? "Square",
+                                       rect: d["Rect"]?.rectValue?.standardized ?? .zero)
+        original.showProperties(d, in: document)
+        mirror?(original, d, document)
+        return original
     }
 
     /// Makes a change to the file's objects (`body` gets the document), shows it, and
@@ -172,7 +191,8 @@ public final class EditableFile {
     /// Shows the stand-in as the file has it again, dropping what was done to its PDFKit
     /// properties (an edit that couldn't be made a change).
     public func revert(_ standIn: StoreAnnotation) {
-        guard let dictionary = document.object(standIn.objectID).dictionaryValue else { return }
+        guard document.object(standIn.objectID).dictionaryValue != nil else { return }
+        let dictionary = values(of: standIn.objectID)
         show(dictionary, on: standIn)
         if let page = standIn.page { pageChanged?(page) }
     }
@@ -184,7 +204,8 @@ public final class EditableFile {
 
     private func ownedIDs(on page: Page) throws -> [ObjectID] {
         try page.annotationIDs.filter { id in
-            guard !foreign.contains(id.number), let subtype = document.object(id).dictionaryValue?.name("Subtype") else { return false }
+            guard !foreign.contains(id.number),
+                  let subtype = document.object(id).dictionaryValue.flatMap({ document.value("Subtype", in: $0)?.nameValue }) else { return false }
             return ownedTypes.contains(subtype)
         }
     }
@@ -212,11 +233,9 @@ public final class EditableFile {
             standIns[shown.objectID.number] = nil
         }
         for id in owned {
-            let dictionary = document.object(id).dictionaryValue ?? [:]
-            let rect = dictionary["Rect"]?.rectValue?.standardized ?? .zero
             if let standIn = standIns[id.number], standIn.page === pdfPage {
                 if let changed, !changed.contains(id.number), !(standIn.formNumber.map(changed.contains) ?? false) { continue }
-                show(dictionary, on: standIn)
+                show(values(of: id), on: standIn)
             } else {
                 Self.place(makeStandIn(for: id), on: pdfPage)
             }
