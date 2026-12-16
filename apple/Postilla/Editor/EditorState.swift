@@ -198,6 +198,22 @@ final class EditorState: ObservableObject {
     @Published var fieldEditingAnnotation: PDFAnnotation?
     /// Counts changes to form fields, which aren't in the annotation list.
     @Published var fieldRevision = 0
+    /// Whether the document has form fields to fill in or sign. Such a document opens as
+    /// a static page: its fields show what they hold but take no clicks, until the user
+    /// turns them on (`formFieldsEnabled`, from the bar `FormFieldsBar` shows).
+    @Published private(set) var hasFormFields = false
+    /// Whether form fields take clicks (and are tinted, and empty signature fields
+    /// flagged). Off for each document opened; on for the document once turned on.
+    @Published var formFieldsEnabled = false {
+        didSet {
+            guard formFieldsEnabled != oldValue else { return }
+            if !formFieldsEnabled { endFieldEditing() }
+            refreshOverlays()
+        }
+    }
+    /// The user closed the bar offering to turn form fields on (for this document, while
+    /// it's open).
+    @Published var formFieldsBarDismissed = false
     /// The annotation whose note card is open.
     @Published var noteEditingAnnotation: PDFAnnotation? {
         didSet { if noteEditingAnnotation !== oldValue { refreshOverlays() } }
@@ -276,6 +292,7 @@ final class EditorState: ObservableObject {
         // Buttons' drawings for each state, before PDFKit draws any anew (see
         // `ButtonAppearances`).
         ButtonAppearances.noteSources(on: pages)
+        hasFormFields = Self.hasFormFields(on: pages)
         Self.readAppState(of: document)
     }
 
@@ -357,13 +374,23 @@ final class EditorState: ObservableObject {
     private func syncCurrentPage() {
         guard let page = pdfView?.currentPage else { return }
         let index = document.index(for: page)
-        if index != currentPageIndex { currentPageIndex = index }
+        publishLater { if index != $0.currentPageIndex { $0.currentPageIndex = index } }
+    }
+
+    /// PDFKit posts page and scale changes while SwiftUI is updating views (the view is
+    /// made in `makeNSView`, and new insets re-fit the page in `updateNSView`); publishing
+    /// then is undefined behaviour, so published state follows on the next turn.
+    private func publishLater(_ change: @escaping (EditorState) -> Void) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            change(self)
+        }
     }
 
     private func syncZoom() {
         guard let view = pdfView else { return }
         let percent = Int((view.scaleFactor * 100).rounded())
-        if percent != zoomPercent { zoomPercent = percent }
+        publishLater { if percent != $0.zoomPercent { $0.zoomPercent = percent } }
         syncPagesUnderPagePill()
     }
 
@@ -386,7 +413,7 @@ final class EditorState: ObservableObject {
         let covered = view.visiblePages.contains { page in
             view.convert(page.bounds(for: view.displayBox), from: page).intersects(zone)
         }
-        if covered != pagesUnderPagePill { pagesUnderPagePill = covered }
+        publishLater { if covered != $0.pagesUnderPagePill { $0.pagesUnderPagePill = covered } }
     }
 
     // MARK: - Tools
@@ -785,19 +812,30 @@ final class EditorState: ObservableObject {
         return markers
     }
 
+    /// Whether `pages` have a field to fill in or an empty signature field.
+    private static func hasFormFields(on pages: [PDFPage]) -> Bool {
+        pages.contains { page in
+            page.annotations.contains { $0.isFillableField || ($0.isSignatureField && !$0.isSignedField) }
+        }
+    }
+
     /// A faint tint on the visible pages' fields that can be filled in (and signature
-    /// fields not yet signed), so a form shows where to click.
+    /// fields not yet signed), so a form shows where to click. None while form fields
+    /// are off.
     private func fieldTints(in view: AnnotatingPDFView) -> [FieldTint] {
-        view.visiblePages.flatMap { page in
+        guard formFieldsEnabled else { return [] }
+        return view.visiblePages.flatMap { page in
             page.annotations
                 .filter { ($0.isFillableField || ($0.isSignatureField && !$0.isSignedField)) && $0.shouldDisplay }
                 .map { FieldTint(field: $0, frame: view.swiftUIRect(fromPage: $0.bounds, on: page)) }
         }
     }
 
-    /// "Sign here" on the visible pages' empty signature fields, at their top-left corner.
+    /// "Sign here" on the visible pages' empty signature fields, at their top-left corner
+    /// (while form fields are on).
     private func signHereFlags(in view: AnnotatingPDFView) -> [SignHereFlag] {
-        view.visiblePages.flatMap { page in
+        guard formFieldsEnabled else { return [] }
+        return view.visiblePages.flatMap { page in
             page.annotations
                 .filter { $0.isSignatureField && $0.shouldDisplay && !$0.isSignedField }
                 .map { SignHereFlag(field: $0, frame: view.swiftUIRect(fromPage: $0.bounds, on: page)) }
@@ -1435,6 +1473,7 @@ final class EditorState: ObservableObject {
         ReplaceLinks.renameCarets(on: copies, joining: document)
         LinkTargets.noteDestinationLinks(on: copies)
         ButtonAppearances.noteSources(on: copies)
+        if !hasFormFields { hasFormFields = Self.hasFormFields(on: copies) }
         let items = copies.enumerated().map { (at + $0.offset, $0.element) }
         insertPages(items, actionName: copies.count == 1 ? "\(verb) Page" : "\(verb) Pages")
         return at..<at + copies.count

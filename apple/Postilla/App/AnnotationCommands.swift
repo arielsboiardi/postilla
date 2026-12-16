@@ -73,6 +73,11 @@ struct AnnotationCommands: Commands {
                     editor.mode = editor.mode == .sign ? .read : .sign
                 }
                 .disabled(editor == nil)
+                Toggle("Fill In Form Fields", isOn: Binding(
+                    get: { editor?.formFieldsEnabled ?? false },
+                    set: { editor?.formFieldsEnabled = $0 }
+                ))
+                .disabled(editor?.hasFormFields != true)
                 ForEach(AnnotationTool.signTools) { tool in
                     if let key = tool.shortcut {
                         Button(tool.title) { editor?.toggle(tool) }

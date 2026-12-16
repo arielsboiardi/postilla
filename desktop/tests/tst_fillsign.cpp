@@ -149,6 +149,8 @@ void FillSignTest::initTestCase()
     m_pages = m_pane->property("view").value<QQuickItem *>();
     m_document = m_pane->property("document").value<PdfDocument *>();
     QVERIFY(m_pages && m_document);
+    // The form's fields on (it opens with them off: see tst_forms).
+    m_document->setFormFieldsEnabled(true);
     QTRY_VERIFY(windowPoint(0, 150, 90).x() >= 0);
     // The whole first page in the window.
     QMetaObject::invokeMethod(m_pages, "zoomAt", Q_ARG(QVariant, 0.75), Q_ARG(QVariant, 0), Q_ARG(QVariant, 0));

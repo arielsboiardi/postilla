@@ -57,6 +57,13 @@ class PdfDocument : public QObject
     /// No file yet (pages taken from another document): Save asks where to put it.
     Q_PROPERTY(bool untitled READ isUntitled NOTIFY sourceChanged)
     Q_PROPERTY(OutlineModel *outline READ outline CONSTANT)
+    /// The document has form fields to fill in or sign (see MuDocument::hasFormFields).
+    /// Such a document opens as a static page: its fields show what they hold but take no
+    /// clicks, until they're turned on (formFieldsEnabled).
+    Q_PROPERTY(bool hasFormFields READ hasFormFields NOTIFY formFieldsChanged)
+    /// Form fields take clicks (and are tinted, and empty signature fields flagged "Sign
+    /// here"). Off for each document opened; on for the document once turned on.
+    Q_PROPERTY(bool formFieldsEnabled READ formFieldsEnabled WRITE setFormFieldsEnabled NOTIFY formFieldsChanged)
     Q_PROPERTY(SearchModel *search READ search CONSTANT)
 
     // Annotations (see "Annotations" below)
@@ -109,6 +116,9 @@ public:
     /// unsaved until Save As gives it a file.
     bool openUntitled(const QByteArray &pdf, const QString &name);
     OutlineModel *outline() { return &m_outline; }
+    bool hasFormFields() const { return m_hasFormFields; }
+    bool formFieldsEnabled() const { return m_formFieldsEnabled; }
+    void setFormFieldsEnabled(bool enabled);
     SearchModel *search() { return &m_search; }
 
     /// Page size in points, turned as the page is shown. `layoutRevision` is only there
@@ -349,6 +359,7 @@ signals:
     void autosaveChanged();
     void autoReloadChanged();
     void protectsSignaturesChanged();
+    void formFieldsChanged();
     /// The file was read again after it changed on disk.
     void reloaded();
     void saveFailed(const QString &error);
@@ -372,6 +383,8 @@ private:
     void setChangedOnDisk(bool changed);
     void setDiffersFromDisk(bool differs);
     void setProtectsSignatures(bool protects);
+    /// Looks for form fields again (after opening, or a change of pages).
+    void findFormFields();
     void watchFile();
     void checkFile();
     QPair<QDateTime, qint64> fileStamp() const;
@@ -404,5 +417,7 @@ private:
     bool m_autoReload = false;
     bool m_differsFromDisk = false;
     bool m_protectsSignatures = false;
+    bool m_hasFormFields = false;
+    bool m_formFieldsEnabled = false;
     QString m_lastError;
 };

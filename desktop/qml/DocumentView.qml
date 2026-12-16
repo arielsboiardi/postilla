@@ -51,11 +51,18 @@ ListView {
     /// places one, a drag sizes it.
     readonly property bool stampTool: tool === "signature" || tool === "stamp" || tool === "check"
                                       || tool === "cross" || tool === "image"
-    /// Fill & Sign is the mode: unsigned signature fields are flagged "Sign here".
+    /// Fill & Sign is the mode: unsigned signature fields are flagged "Sign here" (while
+    /// form fields are on).
     property bool signing: false
     readonly property bool annotating: markupTool || drawTool || textTool || stampTool
-    /// Clicks on form fields fill them in, except with the tools that draw or place.
-    readonly property bool fillsForms: !drawTool && !stampTool
+    /// Form fields are on (PdfDocument.formFieldsEnabled). A document with fields opens
+    /// with them off, as a static page: they show what they hold, but take no clicks,
+    /// aren't tinted and aren't flagged, and a click on one is a click on the page.
+    readonly property bool formFieldsOn: document.formFieldsEnabled
+    /// Clicks on form fields fill them in, except with the tools that draw or place, and
+    /// while fields are off.
+    readonly property bool fillsForms: formFieldsOn && !drawTool && !stampTool
+    onFormFieldsOnChanged: if (!formFieldsOn) endFieldEdit(true)
     /// True while a drag is selecting text.
     property bool selectingText: false
 
@@ -252,9 +259,9 @@ ListView {
         readonly property var annotations: view.document.status === PdfDocument.Ready && view.document.revision >= 0
                                            ? view.document.annotations(page) : []
         /// The selected annotation, when it is on this page.
-        /// The page's form fields (see PdfDocument.fields).
-        readonly property var fields: view.document.status === PdfDocument.Ready && view.document.revision >= 0
-            ? view.document.fields(page) : []
+        /// The page's form fields (see PdfDocument.fields), while they're on.
+        readonly property var fields: view.formFieldsOn && view.document.status === PdfDocument.Ready
+            && view.document.revision >= 0 ? view.document.fields(page) : []
         readonly property var selected: view.selectedAnnotation && view.selectedAnnotation.page === page
                                         ? view.selectedItem : null
         /// `selected` as it is drawn: while its range is dragged, with the new lines.
@@ -1324,7 +1331,8 @@ ListView {
             }
         }
 
-        // "Sign here" by each unsigned signature field, in Fill & Sign: a click signs it,
+        // "Sign here" by each unsigned signature field, in Fill & Sign (while form fields
+        // are on, as `fields` is empty otherwise): a click signs it,
         // with the saved signatures to choose from (or a new one), as a click on the field.
         Repeater {
             model: view.signing ? pageView.fields.filter(f => f.type === "signature" && !f.signed && !f.readOnly) : []

@@ -266,6 +266,15 @@ QtObject {
         enabled: actions.hasDocument
         onTriggered: actions.pane.setMode(actions.pane.mode === "annotate" ? "view" : "annotate")
     }
+    /// Turns the document's form fields on or off (it opens with them off: see
+    /// PdfDocument.formFieldsEnabled).
+    property Action fillInFormFields: Action {
+        text: qsTr("Fill In Form Fields")
+        checkable: true
+        checked: actions.hasDocument && actions.pane.document.formFieldsEnabled
+        enabled: actions.hasDocument && actions.pane.document.hasFormFields
+        onTriggered: actions.pane.document.formFieldsEnabled = !actions.pane.document.formFieldsEnabled
+    }
     /// The tools: Annotate's (0–6), Signature (7) and Stamp (8), then Fill & Sign's others:
     /// Text (9), Date (10), Checkmark (11), Cross (12) and Image (13).
     property list<Action> tools: [

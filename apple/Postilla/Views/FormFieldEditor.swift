@@ -370,9 +370,17 @@ extension AnnotatingPDFView {
         #endif
     }
 
-    /// The fillable field under a point (view coordinates), if any.
-    func fillableField(at viewPoint: CGPoint) -> PDFAnnotation? {
+    /// A form field (of any kind) under a point (view coordinates), if any.
+    func widget(at viewPoint: CGPoint) -> PDFAnnotation? {
         guard let page = page(for: viewPoint, nearest: false) else { return nil }
+        let point = convert(viewPoint, to: page)
+        return page.annotations.reversed().first { $0.isWidget && $0.shouldDisplay && $0.bounds.contains(point) }
+    }
+
+    /// The fillable field under a point (view coordinates), if any; none while form
+    /// fields are off.
+    func fillableField(at viewPoint: CGPoint) -> PDFAnnotation? {
+        guard editor?.formFieldsEnabled == true, let page = page(for: viewPoint, nearest: false) else { return nil }
         let point = convert(viewPoint, to: page)
         return page.annotations.reversed().first {
             // A signed field's signature is clicked like any other annotation.
@@ -382,10 +390,11 @@ extension AnnotatingPDFView {
     }
 
     /// A click or tap on a field: types in a text field, ticks a box, picks an option.
-    /// Returns whether there was a field to fill.
+    /// Returns whether there was a field to fill. While form fields are off, fields
+    /// aren't filled: the click does what it would anywhere on the page.
     @discardableResult
     func fillField(at viewPoint: CGPoint) -> Bool {
-        guard let editor else { return false }
+        guard let editor, editor.formFieldsEnabled else { return false }
         guard let widget = fillableField(at: viewPoint) else {
             // A read-only field takes the click and does nothing; a push button is left
             // to PDFKit, which runs its action.

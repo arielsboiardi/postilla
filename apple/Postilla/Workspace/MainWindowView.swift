@@ -19,6 +19,7 @@ struct MainWindowView: View {
                         .overlay(alignment: .bottom) {
                             VStack(spacing: 0) {
                                 WholeSaveBar(document: document)
+                                FormFieldsBar(editor: document.editor)
                                 ChangedOnDiskBar(document: document)
                             }
                         }
