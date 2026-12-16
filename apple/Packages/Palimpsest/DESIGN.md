@@ -543,7 +543,12 @@ of it to take (`Document.adoptEdits(from:pages:)`):
 - each annotation: unchanged (the file's object is kept as it is), changed (the copy's
   dictionary goes into the original object, keeping keys PDFKit drops, such as
   /StructParent, /OC and /IRT), or new;
-- popups PDFKit made up for notes that have none are left out; a note's own popup stays.
+- popups PDFKit made up for notes that have none are left out; a note's own popup stays;
+- so is a popup whose parent isn't on the page: PDFKit keeps the popup of an annotation
+  it no longer lists (one deleted, or a stand-in of the trial setting below) and writes
+  it with a copy of that annotation as its parent. Taken, it would bring the deleted
+  annotation back as an object only the popup refers to, and the match after the save
+  would fail, refusing every later save (a deletion then never reaches the file).
 
 New annotations get /Type, /P, /NM and (markup) /CreationDate, which PDFKit leaves out.
 Streams that refer to nothing else (PDFKit gives each drawing its own copy of a 2.6 KB

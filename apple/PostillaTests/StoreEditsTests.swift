@@ -557,6 +557,58 @@ final class StoreEditsTests: XCTestCase {
         XCTAssertLessThan(differing(dragging, made), differing(before, made) / 10, "the line didn't follow its point")
     }
 
+    /// A highlight another app gave a popup (Acrobat gives one to markup it edits): saved
+    /// again and again, nothing PDFKit's copy writes for the popup is taken. (A popup it
+    /// wrote whose parent isn't on the page was taken as new, with that parent, which no
+    /// page lists; the next save was refused, the file no longer matching the page.)
+    func testAPopupAnotherAppGaveAHighlightDoesntStopSaves() throws {
+        let readme = try Data(contentsOf: SaveIntegrityTests.data.appendingPathComponent("readme-example.pdf"))
+        let doc = try Palimpsest.Document(data: readme)
+        let pageID = try doc.pageIDs[0]
+        let filePage = Palimpsest.Page(document: doc, id: pageID)
+        let highlightID = try XCTUnwrap(try filePage.annotationIDs.first { doc.object($0).dictionaryValue?.name("Subtype") == "Highlight" })
+        var highlight = try XCTUnwrap(doc.object(highlightID).dictionaryValue)
+        let rect = try XCTUnwrap(highlight["Rect"]?.rectValue)
+        let popupID = try filePage.addAnnotation(["Type": .name("Annot"), "Subtype": .name("Popup"), "Parent": .reference(highlightID),
+                                                  "Open": .bool(false), "F": .integer(28),
+                                                  "Rect": .rect(CGRect(x: rect.maxX, y: rect.minY - 90, width: 180, height: 90))])
+        highlight["Popup"] = .reference(popupID)
+        doc.set(highlightID, to: .dictionary(highlight))
+        let withPopup = try doc.savedData()
+
+        let session = try Session(data: withPopup)
+        let page = try XCTUnwrap(session.pdf.page(at: 0))
+        let shown = try XCTUnwrap(page.annotations.first { $0.type == "Highlight" } as? StoreAnnotation)
+        var last = withPopup
+        for step in 1...3 {
+            session.step { session.editor.edit(shown, actionName: "Colour") { $0.setColor(step % 2 == 0 ? .systemYellow : .systemGreen) } }
+            session.step { session.editor.addArea(CGRect(x: 60 + Double(step) * 50, y: 20, width: 40, height: 25), on: page) }
+            let saved = try session.save(as: "readme-example store popup \(step).pdf")
+            XCTAssertTrue(saved.incremental, "save \(step): \(saved.whyWhole ?? "")")
+            XCTAssertEqual(saved.problems, [], "save \(step)")
+            XCTAssertEqual(try Self.waste(in: saved.data, after: last).unreferenced, [], "save \(step)")
+            last = saved.data
+        }
+        // The popup is still the highlight's, and the only one.
+        let file = try Palimpsest.Document(data: last)
+        let ids = try Palimpsest.Page(document: file, id: try file.pageIDs[0]).annotationIDs
+        let popups = ids.filter { file.object($0).dictionaryValue?.name("Subtype") == "Popup" }
+        XCTAssertEqual(popups.map(\.number), [popupID.number])
+
+        // Deleted, it goes with its popup, and nothing of it comes back (PDFKit's copy still
+        // has a popup for it, which was taken, with a copy of the highlight as its parent).
+        session.step { session.editor.delete(shown) }
+        let deleted = try session.save(as: "readme-example store popup deleted.pdf")
+        XCTAssertTrue(deleted.incremental, deleted.whyWhole ?? "")
+        XCTAssertEqual(try Self.waste(in: deleted.data, after: last).unreferenced, [])
+        let after = try Palimpsest.Document(data: deleted.data)
+        let listed = try Palimpsest.Page(document: after, id: try after.pageIDs[0]).annotationIDs
+        XCTAssertFalse(listed.contains(highlightID))
+        XCTAssertEqual(listed.filter { after.object($0).dictionaryValue?.name("Subtype") == "Popup" }, [])
+        let written = String(decoding: deleted.data[last.count...], as: UTF8.self)
+        XCTAssertFalse(written.contains("Highlight"), "a copy of the deleted highlight was written")
+    }
+
     /// Notes, text boxes and stamps: every type Postilla makes is now the file's.
     func testNotesTextBoxesAndStampsAreEditedAndSaved() throws {
         let session = try Session("readme-example.pdf")

@@ -319,6 +319,11 @@ public final class FileBridge {
                     result[position] = ownPopup(noteID).map { .unchanged($0) } ?? .omitted
                 case .changed(let noteID)?:
                     result[position] = ownPopup(noteID).map { .changed($0) } ?? .new
+                case nil:
+                    // Its parent isn't on the page (PDFKit writes a popup it keeps for an
+                    // annotation it no longer lists): taken, it would bring that parent in
+                    // as an object nothing lists, and a popup no annotation here has.
+                    result[position] = .omitted
                 default:
                     result[position] = .new
                 }
