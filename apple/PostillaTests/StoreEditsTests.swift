@@ -745,7 +745,7 @@ final class StoreEditsTests: XCTestCase {
                                     "CA": .number(0.5), "BS": .dictionary(["W": .integer(3), "S": .name("S")])])
         let note = try add("Text", ["Name": .name("Acme_Pin"), "Contents": .text("old"), "RC": .text("<body><p>old</p></body>"), "C": .numbers([0.5])])
         let box = try add("FreeText", ["DA": .string(PDFString(bytes: Array("/Helv 12 Tf 0 g".utf8))), "Contents": .text("box"), "RC": .text("<body><p>box</p></body>"),
-                                       "BS": .dictionary(["W": .integer(2)])])
+                                       "BS": .dictionary(["W": .integer(2)]), "CL": .numbers([100, 300, 130, 330])])
         let area = try add("Square", ["C": cmyk, "IC": .numbers([0.3]), "BE": .dictionary(["S": .name("C"), "I": .integer(1)])])
         let session = try Session(data: document.savedData())
         let editor = session.editor
@@ -758,11 +758,12 @@ final class StoreEditsTests: XCTestCase {
             session.step { editor.edit((try? standIn(id))!, actionName: "Move") { $0.bounds = $0.bounds.offsetBy(dx: 15, dy: 5) } }
             let after = try now(id)
             XCTAssertEqual(after["Rect"]?.rectValue, CGRect(x: 115, y: 305, width: 100, height: 40))
-            for key in Set(before.keys + after.keys) where !["Rect", "L", "M"].contains(key) && !key.string.hasPrefix("Postilla") {
+            for key in Set(before.keys + after.keys) where !["Rect", "L", "CL", "M"].contains(key) && !key.string.hasPrefix("Postilla") {
                 XCTAssertEqual(after[key], before[key], "/\(key.string) of \(before.name("Subtype")!.string)")
             }
         }
         XCTAssertEqual(try now(line)["L"], .numbers([125, 315, 205, 335]))
+        XCTAssertEqual(try now(box)["CL"], .numbers([115, 305, 145, 335]))
 
         // Recoloured: the new colour and drawing, the rest the file's.
         session.step { editor.edit((try? standIn(line))!, actionName: "Colour") { $0.setColor(.systemGreen) } }

@@ -63,6 +63,10 @@ public final class PDFFile {
     /// file written without them would lose them (see `isUnreadable`).
     private(set) var unreadable: Set<Int> = []
 
+    /// An object stream couldn't be read while repairing: which objects it held isn't known,
+    /// so any the file refers to and doesn't have may be one of them.
+    private var lostObjectStream = false
+
     /// No object number or count in a file is higher than this: more would be damage.
     static let maximumObjectNumber = 1 << 31
 
@@ -134,10 +138,10 @@ public final class PDFFile {
     /// generation isn't checked: damaged files often get it wrong.
     public func object(_ id: ObjectID) -> PDFObject { object(number: id.number) }
 
-    /// Whether the file has object `id` but it can't be read: it reads as null.
+    /// Whether the file has object `id`, or may have, but it can't be read: it reads as null.
     public func isUnreadable(_ id: ObjectID) -> Bool {
         _ = object(id)
-        return unreadable.contains(id.number)
+        return unreadable.contains(id.number) || (lostObjectStream && entries[id.number] == nil)
     }
 
     public func object(number: Int) -> PDFObject {
@@ -218,7 +222,9 @@ public final class PDFFile {
         for (n, o) in pairs where result.objects[n] == nil {
             guard o >= 0, o < decoded.count - first else { result.unreadable.insert(n); continue }
             var parser = Parser(bytes: decoded, position: first + o)
-            if let value = try? parser.parseObject(), complete || parser.position < decoded.count {
+            // In data cut short, an object at its very end may be too, unless it's of a kind
+            // that says where it ends. (Flate data without its end marker is common.)
+            if let value = try? parser.parseObject(), complete || parser.position < decoded.count || Self.closesItself(value) {
                 result.objects[n] = value
                 for what in parser.tolerated { warnings.append("object \(n): \(what)") }
             } else {
@@ -230,6 +236,13 @@ public final class PDFFile {
             if pairs.count < count { throw PalimpsestError.malformed("object stream \(number) is cut short") }
         }
         return result
+    }
+
+    private static func closesItself(_ value: PDFObject) -> Bool {
+        switch value {
+        case .array, .dictionary, .string: return true
+        default: return false
+        }
     }
 
     /// The numbers that references in the file name but that no object has (7.3.10: they
@@ -307,9 +320,12 @@ public final class PDFFile {
         var next: Int? = position(offset)
         var newest = true
         while let at = next {
-            guard at >= 0, at < bytes.count, !visited.contains(at) else {
-                if newest { throw PalimpsestError.malformed("startxref outside the file") }
-                warnings.append("/Prev \(at) is outside the file or loops")
+            guard at >= 0, at < bytes.count else {
+                // The earlier sections are lost with it: only a scan finds their objects.
+                throw PalimpsestError.malformed(newest ? "startxref outside the file" : "/Prev outside the file")
+            }
+            guard !visited.contains(at) else {
+                warnings.append("/Prev \(at) loops")
                 break
             }
             visited.insert(at)
@@ -397,7 +413,7 @@ public final class PDFFile {
                 if let (_, value) = try? parse(at: position(streamOffset)), case .stream(let stream) = value {
                     try addStreamEntries(stream)
                 } else {
-                    warnings.append("/XRefStm \(streamOffset) is unreadable")
+                    throw PalimpsestError.malformed("/XRefStm \(streamOffset) is unreadable")
                 }
             }
             add(free: true)
@@ -511,6 +527,7 @@ public final class PDFFile {
         var found: [Int: XrefEntry] = [:]
         var trailers: [PDFDictionary] = []
         var catalog: Int?
+        var failedAt: [Int: Int] = [:] // object number → where a copy that can't be read is
         var foundAt: [Int: Int] = [:] // object number → where its newest copy is
         var objectStreamPositions: [Int: Int] = [:]
         let objKeyword = Array("obj".utf8)
@@ -536,6 +553,8 @@ public final class PDFFile {
                 }
                 position = max(parser.position, at + 3)
             } else {
+                var number = Parser(bytes: bytes, position: start)
+                if case .integer(let n)? = try? number.nextToken(), n > 0, n <= Self.maximumObjectNumber { failedAt[n] = start }
                 position = at + 3
             }
         }
@@ -546,6 +565,7 @@ public final class PDFFile {
         for (streamNumber, start) in objectStreamPositions.sorted(by: { $0.value < $1.value }) {
             guard let stream = try? readObjectStream(streamNumber) else {
                 warnings.append("object stream \(streamNumber) can't be read")
+                lostObjectStream = true
                 continue
             }
             objectStreams[streamNumber] = stream
@@ -553,6 +573,17 @@ public final class PDFFile {
                 entries[number] = .compressed(stream: streamNumber, index: index)
                 foundAt[number] = start
                 if stream.objects[number]?.dictionaryValue?.name("Type") == "Catalog" { catalog = number }
+            }
+            for number in stream.unreadable where number > 0 && number <= Self.maximumObjectNumber && entries[number] == nil {
+                entries[number] = .compressed(stream: streamNumber, index: 0)
+            }
+        }
+        // Listed, so that they are known to be there and unreadable (`isUnreadable`).
+        for (number, start) in failedAt {
+            if entries[number] == nil {
+                entries[number] = .inUse(offset: start, generation: 0)
+            } else if let good = foundAt[number], good < start {
+                warnings.append("object \(number), at \(start), can't be read; an older copy is used")
             }
         }
         var newTrailer: PDFDictionary = [:]

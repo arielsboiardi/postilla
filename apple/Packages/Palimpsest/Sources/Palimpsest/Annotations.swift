@@ -308,6 +308,34 @@ extension Annotation {
 
 // MARK: Adding, changing and removing
 
+extension Document {
+    /// Makes replies to annotations that are removed (`removed`, by number) comments of
+    /// their own: what someone wrote stays, and refers to nothing that's gone (/IRT, /RT,
+    /// 12.5.6.2). A status set on a removed comment (/State) is only about it, and stays
+    /// hidden as it is.
+    func unlinkReplies(_ annotations: [ObjectID], to removed: Set<Int>) {
+        for id in annotations {
+            guard var d = object(id).dictionaryValue, let parent = d.reference("IRT"), removed.contains(parent.number),
+                  d["State"] == nil else { continue }
+            d["IRT"] = nil
+            d["RT"] = nil
+            set(id, to: .dictionary(d))
+        }
+    }
+}
+
+extension Annotation {
+    /// A text box's callout line (/CL, 12.5.6.6) is in page coordinates: moves it as the
+    /// box moved from `old` to its present /Rect, when it did without changing size.
+    public static func moveCallout(in d: inout PDFDictionary, from old: CGRect?) {
+        guard let old, let new = d["Rect"]?.rectValue, let line = points(d["CL"]), line.count >= 2,
+              abs(old.width - new.width) < 0.01, abs(old.height - new.height) < 0.01 else { return }
+        let dx = new.minX - old.minX, dy = new.minY - old.minY
+        guard dx != 0 || dy != 0 else { return }
+        d["CL"] = numbers(line.map { CGPoint(x: $0.x + dx, y: $0.y + dy) })
+    }
+}
+
 /// What else `Page.removeAnnotation` removes.
 public struct RemoveOptions: OptionSet {
     public let rawValue: Int
@@ -376,6 +404,7 @@ extension Page {
             }
         }
         try setAnnotationIDs(ids.filter { !removing.contains($0.number) })
+        document.unlinkReplies(ids.filter { !removing.contains($0.number) }, to: removing)
         for number in removing { document.free(document.reference(to: number)) }
     }
 

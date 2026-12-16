@@ -160,6 +160,50 @@ final class IntegrityTests: XCTestCase {
         }
     }
 
+    /// An update whose /Prev, or /XRefStm, leads nowhere: the older objects are found by a scan.
+    func testLostSectionsAreDamage() throws {
+        for lost in ["/Prev 99999999", "/Prev 5", "/Prev 0", "/XRefStm 99999999"] {
+            var out = "%PDF-1.7\n", at: [Int] = []
+            for (number, body) in [catalog, tree, page("/Annots[4 0 R]"), (4, "<</Type/Annot/Subtype/Text/Rect[0 0 9 9]/Contents(old)>>")] {
+                at.append(out.utf8.count)
+                out += "\(number) 0 obj\n\(body)\nendobj\n"
+            }
+            let table = out.utf8.count
+            out += "xref\n0 4\n0000000000 65535 f\r\n" + at.prefix(3).map { String(format: "%010ld 00000 n\r\n", $0) }.joined()
+            out += "trailer\n<</Size 5/Root 1 0 R\(lost)>>\nstartxref\n\(table)\n%%EOF\n"
+            let document = try Document(data: Data(out.utf8))
+            XCTAssertTrue(document.file!.wasRepaired, lost)
+            XCTAssertEqual(try document.page(at: 0).annotations.first?.contents, "old", lost)
+        }
+    }
+
+    /// What a repaired file can't have read is known too: a new file isn't written without it.
+    func testRepairedFilesKnowWhatTheyLost() throws {
+        let inStream = stream("/Type/ObjStm/N 1/First 4/Filter/Unheard", "4 0 <</Keep(yes)>>")
+        for lost in [(4, "<</A > /Keep(yes)>>"), (5, inStream)] {
+            var out = "%PDF-1.7\n"
+            for (number, body) in [catalog, tree, page("/PieceInfo 4 0 R"), lost] { out += "\(number) 0 obj\n\(body)\nendobj\n" }
+            let document = try Document(data: Data((out + "trailer\n<</Root 1 0 R>>\n").utf8))
+            XCTAssertTrue(document.file!.wasRepaired)
+            XCTAssertTrue(document.isUnreadable(ObjectID(4)))
+            XCTAssertThrowsError(try document.rewrittenData())
+            XCTAssertThrowsError(try Document().importPages([0], of: document, at: 0))
+        }
+    }
+
+    /// Flate data without its final block: what is in it is whole.
+    func testObjectStreamsWithoutAnEndMarker() throws {
+        for (value, readable) in [("<</Keep(yes)>>", true), ("12", false)] {
+            let plain = Array("4 0 \(value)".utf8)
+            // A stored block, not marked the last one (RFC 1951, 3.2.4).
+            let deflated = [0x78, 0x9C, 0x00, UInt8(plain.count), 0, ~UInt8(plain.count), 0xFF] + plain
+            let hex = deflated.map { String(format: "%02X", $0) }.joined() + ">"
+            let document = try Document(data: compressed("/N 1/First 4/Filter[/ASCIIHexDecode/FlateDecode]", hex))
+            XCTAssertEqual(document.object(ObjectID(4)).isNull, !readable)
+            XCTAssertEqual(document.isUnreadable(ObjectID(4)), !readable)
+        }
+    }
+
     // MARK: Writing
 
     /// A reference to an object the file doesn't have stays one: no new object takes its number.
@@ -215,6 +259,44 @@ final class IntegrityTests: XCTestCase {
         XCTAssertTrue(XMLParser(data: metadata).parse())
     }
 
+    /// The dates metadata has are changed where they are, under whatever prefix and in
+    /// either kind of quotes: none is added beside them.
+    func testModificationDateInOlderMetadata() throws {
+        let old = "2001-01-01T00:00:00Z"
+        for (attributes, content) in [("xmlns:xap='http://ns.adobe.com/xap/1.0/'", "<xap:ModifyDate>\(old)</xap:ModifyDate><xap:MetadataDate>\(old)</xap:MetadataDate>"),
+                                      ("xmlns:xmp='http://ns.adobe.com/xap/1.0/' xmp:ModifyDate='\(old)'", ""),
+                                      ("xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" xmp:ModifyDate=\"\(old)\"", ""),
+                                      ("xmlns:xmp='http://ns.adobe.com/xap/1.0/'", "<xmp:ModifyDate/>")] {
+            let xmp = "<x:xmpmeta xmlns:x='adobe:ns:meta/'><rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'><rdf:Description rdf:about='' \(attributes)>\(content)</rdf:Description></rdf:RDF></x:xmpmeta>"
+            let document = try Document(data: build([(1, "<</Type/Catalog/Pages 2 0 R/Metadata 4 0 R>>"), tree, page(), (4, stream("/Type/Metadata/Subtype/XML", xmp))]))
+            document.setModificationDate(Date(timeIntervalSince1970: 1_796_126_400))
+            let data = try document.decodedData(of: try XCTUnwrap(document.object(ObjectID(4)).streamValue))
+            let text = String(decoding: data, as: UTF8.self)
+            XCTAssertTrue(XMLParser(data: data).parse(), text)
+            XCTAssertFalse(text.contains("2001"), text)
+            XCTAssertTrue(text.contains("2026-12-01"), text)
+            XCTAssertEqual(text.components(separatedBy: "ModifyDate").count - 1, content.isEmpty ? 1 : 2, text)
+        }
+    }
+
+    /// A small file with high object numbers: the free list's links don't fit an offset's width.
+    func testFreeListOfHighNumbers() throws {
+        var out = "%PDF-1.5\n", at: [Int: Int] = [:]
+        for (number, body) in [catalog, tree, page("/Annots[70000 0 R 70001 0 R]"), (70000, "<</Type/Annot/Subtype/Square/Rect[0 0 9 9]>>"),
+                               (70001, "<</Type/Annot/Subtype/Square/Rect[0 0 9 9]>>")] {
+            at[number] = out.utf8.count
+            out += "\(number) 0 obj\n\(body)\nendobj\n"
+        }
+        let start = out.utf8.count
+        at[4] = start
+        let rows = "00000000" + [1, 2, 3, 4, 70000, 70001].map { String(format: "01%04X00", at[$0]!) }.joined() + ">"
+        out += "4 0 obj\n" + stream("/Type/XRef/Size 70002/W[1 2 1]/Index[0 5 70000 2]/Root 1 0 R/Filter/ASCIIHexDecode", rows) + "\nendobj\nstartxref\n\(start)\n%%EOF\n"
+        let document = try Document(data: Data(out.utf8))
+        try document.page(at: 0).removeAnnotation(ObjectID(70000))
+        try document.page(at: 0).removeAnnotation(ObjectID(70001))
+        XCTAssertEqual(try PDFFile(data: document.savedData()).freeListHead, 70000)
+    }
+
     // MARK: Pages, forms, drawings
 
     func testAPageImportedTwiceSharesNothing() throws {
@@ -226,6 +308,43 @@ final class IntegrityTests: XCTestCase {
         XCTAssertFalse(first.isEmpty)
         XCTAssertTrue(Set(first).isDisjoint(with: again))
         XCTAssertEqual(SaveAudit.problems(saved: try document.rewrittenData(), previous: nil).map(\.message), [])
+    }
+
+    /// The second copy of a page has its links too, to the first copies of the others.
+    func testAPageImportedTwiceKeepsItsLinks() throws {
+        let source = try Fixtures.document("links.pdf"), document = Document()
+        let pages = Array(0..<(try source.pageCount))
+        XCTAssertEqual(try document.importPages(pages, of: source, at: 0).droppedLinks, [])
+        let again = Document()
+        let result = try again.importPages(pages + [0], of: source, at: 0)
+        XCTAssertEqual(result.droppedLinks, [])
+        func targets(_ page: Int) throws -> [Int] {
+            try again.page(at: page).annotations.filter { $0.subtype == "Link" }.compactMap { link in
+                let destination = link.dictionary["Dest"] ?? again.value("A", in: link.dictionary)?.dictionaryValue?["D"]
+                return try destination.flatMap { again.resolve($0).arrayValue?.first?.referenceValue }.flatMap { try again.pageIndex(of: $0) }
+            }
+        }
+        let last = pages.count
+        XCTAssertFalse(try targets(0).isEmpty)
+        XCTAssertEqual(try targets(last), try targets(0).map { $0 == 0 ? last : $0 })
+    }
+
+    /// Replies to a removed comment stay, as comments of their own; a status set on it doesn't show.
+    func testRepliesOutliveTheirComment() throws {
+        let document = try Fixtures.document("classic.pdf"), page = try document.page(at: 0)
+        let note = try page.addAnnotation(.text(rect: CGRect(x: 0, y: 0, width: 20, height: 20), contents: "note"))
+        var reply = Annotation.text(rect: CGRect(x: 0, y: 0, width: 20, height: 20), contents: "reply")
+        reply.replyTo = note
+        reply.replyType = "R"
+        let replyID = try page.addAnnotation(reply)
+        reply.contents = "reply to the reply"
+        reply.replyTo = replyID
+        let second = try page.addAnnotation(reply)
+        try page.removeAnnotation(note)
+        XCTAssertEqual(try page.annotation(replyID).contents, "reply")
+        XCTAssertNil(try page.annotation(replyID).replyTo)
+        XCTAssertNil(try page.annotation(replyID).replyType)
+        XCTAssertEqual(try page.annotation(second).replyTo, replyID)
     }
 
     func testHiddenLayersStayHidden() throws {

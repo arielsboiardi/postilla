@@ -134,6 +134,7 @@ enum StoreKeys {
             if let from = unedited["Rect"]?.rectValue, let to = edited["Rect"]?.rectValue, let rect = file["Rect"]?.rectValue,
                changed("Rect"), abs(from.width - to.width) < 0.01, abs(from.height - to.height) < 0.01 {
                 out["Rect"] = .rect(rect.offsetBy(dx: to.minX - from.minX, dy: to.minY - from.minY))
+                Annotation.moveCallout(in: &out, from: rect)
             }
             // One end of a line changed: the other as it was.
             if changed("LE"), let ends = file["LE"]?.arrayValue, ends.count == 2 {

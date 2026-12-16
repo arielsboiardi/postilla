@@ -22,7 +22,7 @@ The Mac app saves through Palimpsest, behind a setting that is on by default. En
 ## What is built
 
 About 5,000 lines in `Sources/Palimpsest`, and 2,800 of tests and fixture maker. `swift
-test` runs 110 tests, which check every saved file with Palimpsest, mutool, Core
+test` runs 118 tests, which check every saved file with Palimpsest, mutool, Core
 Graphics and PDFKit, and compare page renders before and after. A second library in
 the package, **PalimpsestKit** (`Sources/PalimpsestKit`, about 1,400 lines), saves a
 PDFKit document as an update of its file (`FileBridge`, see "Saving PDFKit documents"),
@@ -218,7 +218,8 @@ public final class PDFFile {
   entry overrides an older one. In hybrid files, an object is looked for in the table,
   then in the section's /XRefStm, then in /Prev (7.5.8.4); one the table marks free and
   the stream has is the stream's, since that is how it's hidden from older readers.
-  A /Prev loop ends the chain, so it can't hang.
+  A /Prev loop ends the chain, so it can't hang; a /Prev or /XRefStm that leads nowhere
+  is damage, since the objects of the sections behind it would be missing.
 - **Bytes before the header** (7.5.2): when the offsets don't lead anywhere from the
   file's start, they are counted from `%PDF-` (`PDFFile.origin`), and an update's are too.
 - **Object streams** (7.5.7) are decoded when one of their objects is first asked for,
@@ -235,7 +236,9 @@ public final class PDFFile {
 - **Unreadable objects** (syntax that makes no sense, an object stream in an unknown
   filter or cut short) read as null, with a warning, but are known (`isUnreadable`). An
   update leaves them where they are. What would lose one throws instead: a whole new
-  file, an import, a new page tree when a page is one.
+  file, an import, a new page tree when a page is one. The repair scan lists those it
+  finds; when it can't read an object stream, any object the file refers to and doesn't
+  have counts as unreadable.
 - Every offset and length is checked against the data. A bad file gives an error,
   never a crash or an endless loop. The fuzz test in the test plan checks this.
 
@@ -284,7 +287,7 @@ Rules the writer follows:
 - **/Info**: `/ModDate` is only changed if the app asks
   (`document.setModificationDate(_:)`), which also updates the XMP `xmp:ModifyDate` if
   there is a /Metadata stream, adding it if the metadata has none (PDF/A wants the two to
-  agree). Postilla asks for it on every save.
+  agree). The date is found by its namespace: older files write xap:ModifyDate. Postilla asks for it on every save.
 - **A repaired file** (`wasRepaired`) gets no update: `incrementalUpdate()` and
   `savedData()` throw `PalimpsestError.damaged`. Other readers may read a damaged file
   otherwise than the repair scan did (an older revision of an object, say), and a
@@ -452,9 +455,13 @@ How the page edits work:
 
   Layers (optional content, 8.11) the page uses are added to /OCProperties, on or off as
   in the source (`adoptLayers(from:)`): a layer not listed there is drawn. A page asked
-  for twice is imported twice, its annotations and fields too.
+  for twice is imported twice, its annotations and fields too; its links go to the first
+  copies of the other pages.
 - **Rich text** (/RC, and a field's /RV) goes when the plain text it was made for
   changes: PDFKit leaves it, and readers that show it would show the old text.
+- **A callout line** (/CL) moves with its text box, which PDFKit moves alone.
+- **Replies** to a removed comment stay, as comments of their own (`unlinkReplies`): their
+  /IRT and /RT go. A status set on it (/State) stays as it is, hidden.
 
 ### Signed files (12.8)
 

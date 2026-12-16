@@ -526,32 +526,45 @@ public final class Document: ObjectSource {
         guard let catalogID, let catalog = object(catalogID).dictionaryValue,
               let metadataID = catalog.reference("Metadata"),
               case .stream(var metadata) = object(metadataID),
-              let decoded = try? decodedData(of: metadata),
-              var xml = String(data: decoded, encoding: .utf8) else { return }
+              // (Read as far as it goes: Flate data without its end marker is common.)
+              let decoded = try? Filters.decoding(metadata.encodedData, dictionary: resolvingFilters(metadata.dictionary)).data,
+              var xml = String(data: decoded, encoding: .utf8), let end = xml.range(of: "</rdf:RDF>", options: .backwards) else { return }
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime]
         formatter.timeZone = .current
         let iso = formatter.string(from: date)
-        var touched = false
-        for key in ["xmp:ModifyDate", "xmp:MetadataDate"] {
-            for pattern in ["(<\(key)>)[^<]*(</\(key)>)", "(\(key)=\")[^\"]*(\")"] {
-                let replaced = xml.replacingOccurrences(of: pattern, with: "$1\(iso)$2", options: .regularExpression)
-                if replaced != xml { xml = replaced; touched = true }
-            }
-        }
+        let original = xml
         // Metadata without the date, beside an /Info with one, would disagree with it, which
         // PDF/A forbids (ISO 19005-1, 6.7.3).
-        if !xml.contains("xmp:ModifyDate"), let end = xml.range(of: "</rdf:RDF>", options: .backwards) {
+        let prefixes = Self.prefixes(of: "http://ns.adobe.com/xap/1.0/", in: xml)
+        if !prefixes.contains(where: { xml.range(of: "[<\\s]\($0):ModifyDate[\\s=/>]", options: .regularExpression) != nil }) {
             var about = "rdf:about=\"\""
             if let first = xml.range(of: "rdf:about=(\"[^\"]*\"|'[^']*')", options: .regularExpression) { about = String(xml[first]) }
             xml.insert(contentsOf: "<rdf:Description \(about) xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\">"
                 + "<xmp:ModifyDate>\(iso)</xmp:ModifyDate></rdf:Description>\n", at: end.lowerBound)
-            touched = true
         }
-        guard touched else { return }
+        // As an element, empty or not, or an attribute in either kind of quotes.
+        for prefix in prefixes {
+            for key in ["\(prefix):ModifyDate", "\(prefix):MetadataDate"] {
+                for (pattern, new) in [("<\(key)\\s*/>", "<\(key)>\(iso)</\(key)>"), ("(<\(key)(?:\\s[^>/]*)?>)[^<]*(</\(key)\\s*>)", "$1\(iso)$2"),
+                                       ("(\\s\(key)\\s*=\\s*\")[^\"]*(\")", "$1\(iso)$2"), ("(\\s\(key)\\s*=\\s*')[^']*(')", "$1\(iso)$2")] {
+                    xml = xml.replacingOccurrences(of: pattern, with: new, options: .regularExpression)
+                }
+            }
+        }
+        guard xml != original else { return }
         metadata.dictionary["Filter"] = nil
         metadata.dictionary["DecodeParms"] = nil
         metadata.encodedData = Data(xml.utf8)
         set(metadataID, to: .stream(metadata))
+    }
+
+    /// The prefixes an XML text binds to `namespace` (older files write xap: for xmp:).
+    private static func prefixes(of namespace: String, in xml: String) -> [String] {
+        let pattern = "xmlns:([A-Za-z_][A-Za-z0-9_-]*)\\s*=\\s*[\"']\(NSRegularExpression.escapedPattern(for: namespace))[\"']"
+        guard let expression = try? NSRegularExpression(pattern: pattern) else { return [] }
+        let found = expression.matches(in: xml, range: NSRange(xml.startIndex..., in: xml))
+            .compactMap { Range($0.range(at: 1), in: xml).map { String(xml[$0]) } }
+        return Array(Set(found)).sorted()
     }
 }

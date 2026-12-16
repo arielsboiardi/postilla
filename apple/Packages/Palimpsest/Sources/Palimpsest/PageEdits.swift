@@ -74,6 +74,12 @@ extension Document {
     /// name the document already has are renamed (a suffix on their partial name).
     @discardableResult
     public func importPages(_ indexes: [Int], of source: Document, at destination: Int) throws -> PageImport {
+        try importPages(indexes, of: source, at: destination, copied: [:])
+    }
+
+    /// `copied`: pages of `source` copied before, by number, for links to them to go to.
+    private func importPages(_ indexes: [Int], of source: Document, at destination: Int,
+                             copied: [Int: ObjectID]) throws -> PageImport {
         if source.isEncrypted { throw PalimpsestError.encrypted }
         let sourcePages = try source.pageIDs
         guard indexes.allSatisfy({ sourcePages.indices.contains($0) }) else {
@@ -97,6 +103,7 @@ extension Document {
         importer.excluded.formUnion(source.pageTreeNodes())
         if let catalogID = source.catalogID { importer.excluded.insert(catalogID.number) }
 
+        for (number, copy) in copied where !chosenNumbers.contains(number) { importer.map(number, to: copy) }
         var copies: [ObjectID] = []
         for page in chosen {
             let copy = add(.null)
@@ -157,7 +164,8 @@ extension Document {
     }
 
     /// `importPages` when a page is asked for more than once: each time is an import of its
-    /// own, so that the copies share no annotation or field.
+    /// own, so that the copies share no annotation or field. Links go to the page copied in
+    /// the same round, or else to its first copy.
     private func importRepeatedPages(_ indexes: [Int], of source: Document, at destination: Int) throws -> PageImport {
         var rounds: [[(position: Int, index: Int)]] = []
         var times: [Int: Int] = [:]
@@ -167,12 +175,16 @@ extension Document {
             if round == rounds.count { rounds.append([]) }
             rounds[round].append((position, index))
         }
-        let before = try pageIDs
+        let before = try pageIDs, sourcePages = try source.pageIDs
         var copies: [Int: ObjectID] = [:]
+        var first: [Int: ObjectID] = [:]
         var dropped: [ObjectID] = [], renamed: [String: String] = [:]
         for round in rounds {
-            let result = try importPages(round.map(\.index), of: source, at: try pageCount)
-            for (item, id) in zip(round, result.pageIDs) { copies[item.position] = id }
+            let result = try importPages(round.map(\.index), of: source, at: try pageCount, copied: first)
+            for (item, id) in zip(round, result.pageIDs) {
+                copies[item.position] = id
+                if first[sourcePages[item.index].number] == nil { first[sourcePages[item.index].number] = id }
+            }
             dropped += result.droppedLinks
             renamed.merge(result.renamedFields) { $1 }
         }

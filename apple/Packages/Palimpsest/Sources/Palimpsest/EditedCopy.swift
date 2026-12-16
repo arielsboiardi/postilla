@@ -223,7 +223,9 @@ extension Document {
             }
             try rebuildPageTree(order)
         }
-        for id in removedAnnotations where !keptAnnotations.contains(id.number) { free(id) }
+        let gone = removedAnnotations.filter { !keptAnnotations.contains($0.number) }
+        if !gone.isEmpty { unlinkReplies(keptAnnotations.sorted().map(reference(to:)), to: Set(gone.map(\.number))) }
+        for id in gone { free(id) }
     }
 
     /// Whether `id` is a page taken out of the page tree by an earlier save (see
@@ -321,6 +323,11 @@ extension Document {
            Self.richText(theirText, in: copy) == Self.richText(ourText, in: self),
            Self.plainText(theirs, in: copy) != Self.plainText(ours, in: self) {
             adopted["RC"] = nil
+        }
+        // (PDFKit moves the box alone.)
+        if adopted["CL"] != nil, numbers("CL", in: adopted) == numbers("CL", in: ours) {
+            adopted["CL"] = numbers("CL", in: adopted).map(PDFObject.numbers)
+            Annotation.moveCallout(in: &adopted, from: rect("Rect", in: ours))
         }
         set(id, to: .dictionary(adopted))
     }

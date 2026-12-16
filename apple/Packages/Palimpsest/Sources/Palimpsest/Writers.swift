@@ -62,9 +62,10 @@ struct IncrementalWriter {
             entries[number] = .used(offset: sectionOffset, generation: 0)
             // One more than the highest number in the file (Table 15).
             let size = max((entries.keys.max() ?? 0) + 1, file.size)
-            let maxOffset = sectionOffset
+            // Wide enough for the offsets, and for the numbers of the free list.
+            let largest = max(sectionOffset, size)
             var width = 1
-            while maxOffset >> (8 * width) > 0 { width += 1 }
+            while largest >> (8 * width) > 0 { width += 1 }
             var rows: [UInt8] = []
             var index: [PDFObject] = []
             let numbers = entries.keys.sorted()
@@ -145,10 +146,15 @@ struct Rewriter {
         var numbers: [Int: Int] = [:] // old → new
         var order: [ObjectID] = []
         var queue: [ObjectID] = []
+        var lost: ObjectID?
         func visit(_ object: PDFObject) {
             switch object {
             case .reference(let id):
-                guard numbers[id.number] == nil, source.exists(id) else { return }
+                guard numbers[id.number] == nil else { return }
+                guard source.exists(id) else {
+                    if source.isUnreadable(id) { lost = lost ?? id }
+                    return
+                }
                 numbers[id.number] = order.count + 1
                 order.append(id)
                 queue.append(id)
@@ -166,6 +172,7 @@ struct Rewriter {
             visit(source.object(queue[i]))
             i += 1
         }
+        if let lost { throw PalimpsestError.badObject(lost, "it can't be read") }
 
         func renumber(_ object: PDFObject) -> PDFObject {
             switch object {

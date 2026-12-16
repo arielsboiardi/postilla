@@ -52,6 +52,33 @@ final class IntegrityKitTests: XCTestCase {
         XCTAssertEqual(PDFDocument(data: try page.rewrittenData())?.page(at: 0)?.string, "Hello")
     }
 
+    /// A callout line goes with its box, which PDFKit moves alone; a reply stays when its
+    /// note goes, and refers to nothing.
+    func testCalloutsAndReplies() throws {
+        let data = onePage("/Annots[4 0 R 5 0 R 6 0 R]", [
+            (4, "<</Type/Annot/Subtype/FreeText/IT/FreeTextCallout/Rect[100 100 200 160]/CL[100 100 130 130]/RD[30 0 0 30]/Contents(c)/DA(/Helv 12 Tf 0 g)/F 4>>"),
+            (5, "<</Type/Annot/Subtype/Text/Rect[10 10 34 34]/Contents(note)/NM(n)/F 4>>"),
+            (6, "<</Type/Annot/Subtype/Text/Rect[10 10 34 34]/Contents(reply)/NM(r)/IRT 5 0 R/RT/R/F 4>>")])
+        let pdf = try XCTUnwrap(PDFDocument(data: data)), page = try XCTUnwrap(pdf.page(at: 0))
+        let bridge = try FileBridge(data: data, document: pdf)
+        let box = try XCTUnwrap(page.annotations.first { $0.type == "FreeText" })
+        box.bounds = box.bounds.offsetBy(dx: 50, dy: -10)
+        box.markEdited()
+        page.removeAnnotation(try XCTUnwrap(page.annotations.first { $0.contents == "note" }))
+        let saved = try XCTUnwrap(bridge.save(pdf))
+        XCTAssertTrue(saved.incremental, saved.whyWhole ?? "")
+        XCTAssertEqual(saved.problems, [])
+        let document = try Document(data: saved.data)
+        XCTAssertEqual(document.object(ObjectID(4)).dictionaryValue?["CL"], .numbers([150, 90, 180, 120]))
+        let reply = try XCTUnwrap(document.object(ObjectID(6)).dictionaryValue)
+        XCTAssertEqual(reply["Contents"]?.textValue, "reply")
+        XCTAssertNil(reply["IRT"])
+        XCTAssertNil(reply["RT"])
+        // Saved again from the same session: nothing more to write.
+        try bridge.didSave(saved.data, document: pdf)
+        XCTAssertEqual(bridge.save(pdf)?.data, saved.data)
+    }
+
     /// PDFKit empties a note whose popup is taken off it: a stand-in's text stays, and no
     /// popup comes back.
     func testStandInNotesKeepTheirText() throws {
