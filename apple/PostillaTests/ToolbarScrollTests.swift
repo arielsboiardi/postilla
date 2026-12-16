@@ -60,16 +60,26 @@ final class ToolbarScrollTests: XCTestCase {
         defer { window.close() }
         settle(host)
         let view = try XCTUnwrap(editor.pdfView)
-        XCTAssertEqual(view.internalScrollView?.contentInsets.top, TopBar.height)
+        waitForTopInset(TopBar.height, of: view, "just opened")
 
         editor.mode = .annotate
-        settle(host)
         let formatBarBottom = TopBar.topPadding + TopBar.openModeHeight + FormatBar.gap + FormatBar.height
-        XCTAssertGreaterThan(try XCTUnwrap(view.internalScrollView?.contentInsets.top), formatBarBottom)
+        waitForTopInset(formatBarBottom + TopBar.bottomPadding, of: view, "mode open")
 
         editor.mode = .read
-        settle(host)
-        XCTAssertEqual(view.internalScrollView?.contentInsets.top, TopBar.height)
+        waitForTopInset(TopBar.height, of: view, "mode closed")
+    }
+
+    /// The insets are set a turn after SwiftUI's update (`PDFKitView`), and PDFKit may
+    /// still be setting up its scroll view: give them time on a slow machine.
+    private func waitForTopInset(_ wanted: CGFloat, of view: AnnotatingPDFView, _ state: String,
+                                 line: UInt = #line) {
+        let deadline = Date().addingTimeInterval(5)
+        while view.internalScrollView?.contentInsets.top != wanted, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        XCTAssertEqual(view.internalScrollView?.contentInsets.top, wanted,
+                       "\(state); asked for \(view.topContentInset) + \(view.extraTopScroll)", line: line)
     }
 
     private func settle(_ view: NSView) {
