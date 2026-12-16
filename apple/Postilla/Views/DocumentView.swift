@@ -66,7 +66,7 @@ struct DocumentView: View {
             // On the Mac the toolbar floats over the pages, which scroll up underneath it.
             ZStack(alignment: .top) {
                 ZStack {
-                    PDFKitView(editor: editor, topInset: floatingBarHeight,
+                    PDFKitView(editor: editor, topInset: floatingBarHeight, extraTopScroll: extraTopScroll,
                                leftInset: Self.pagesRunUnderSidebar ? floatingSidebarWidth : 0)
                         #if os(iOS)
                         .overlay(PageAppearanceOverlay(appearance: editor.pageAppearance))
@@ -263,6 +263,19 @@ struct DocumentView: View {
         windowTopInset + TopBar.height
         #else
         0
+        #endif
+    }
+
+    /// How far below `floatingBarHeight` the toolbar's open mode and the format bar hang.
+    /// With a mode open the format bar's room is always there, so that pages scrolled into
+    /// it don't jump as tools change.
+    private var extraTopScroll: CGFloat {
+        #if os(macOS)
+        var extra: CGFloat = editor.mode == .read ? 0 : TopBar.openModeHeight - TopBar.islandHeight
+        if editor.mode != .read || showsFormatBar { extra += FormatBar.gap + FormatBar.height }
+        return extra
+        #else
+        return 0
         #endif
     }
 

@@ -26,6 +26,9 @@ Item {
     /// Where the middle island ends, which grows downwards with a mode's tools open.
     readonly property real middleBottom: middle.y + middle.height
 
+    /// How far below the side islands it reaches with a mode open (once fully open).
+    readonly property real openModeReach: Math.max(0, modeSwitch.implicitHeight + 2 * middle.padding - islandHeight)
+
     /// The density that fits: decided from the controls' own widths (and the middle
     /// island's width once a mode's change is done), so it doesn't hang on the animation.
     readonly property string density: width >= needs("regular") ? "regular"

@@ -9,6 +9,9 @@ struct PDFKitView {
     let editor: EditorState
     /// Height of floating chrome over the top of the pages (macOS).
     var topInset: CGFloat = 0
+    /// How much further down the chrome reaches with a mode open (macOS): the pages don't
+    /// move for it, but scroll clear of it.
+    var extraTopScroll: CGFloat = 0
     /// Width of a floating panel over the left of the pages (macOS).
     var leftInset: CGFloat = 0
 
@@ -35,9 +38,10 @@ extension PDFKitView: NSViewRepresentable {
     /// (overlays, zoom, page): it must not happen while SwiftUI is updating views, as when
     /// the sidebar comes and goes with the page overview. Set them on the next turn.
     private func applyInsets(to view: AnnotatingPDFView) {
-        let top = topInset, left = leftInset
+        let top = topInset, extra = extraTopScroll, left = leftInset
         DispatchQueue.main.async {
             view.topContentInset = top
+            view.extraTopScroll = extra
             view.leftContentInset = left
         }
     }

@@ -75,6 +75,12 @@ final class AnnotatingPDFView: PDFView {
         didSet { if topContentInset != oldValue { applyContentInsets() } }
     }
 
+    /// How much further down the toolbar reaches with a mode open, over the pages. They
+    /// stay where they are when it opens, but can be scrolled down clear of it.
+    var extraTopScroll: CGFloat = 0 {
+        didSet { if extraTopScroll != oldValue { applyExtraTopScroll() } }
+    }
+
     /// The width of the floating sidebar over the left of this view. Fit Width sizes pages
     /// to the space beside it; zoomed in, they scroll sideways underneath it.
     var leftContentInset: CGFloat = 0 {
@@ -146,6 +152,9 @@ final class AnnotatingPDFView: PDFView {
         let top = swiftUIRect(fromPage: page.bounds(for: displayBox), on: page).minY
         // "At the top" means the first page starts within the bar's height of the edge.
         guard top >= 0, top < topContentInset + gapBelowBar - 0.5 else { return }
+        // Zoomed out, the page rests a little closer to the bar than the full gap. The room
+        // for an open mode would let it move down that bit: leave it where it rests.
+        if extraTopScroll > 0, top >= topContentInset { return }
         clearBar(targetTop: top)
     }
 
@@ -163,15 +172,30 @@ final class AnnotatingPDFView: PDFView {
         return find(in: self) ?? documentView?.enclosingScrollView
     }
 
+    private var wantedContentInsets: NSEdgeInsets {
+        NSEdgeInsets(top: topContentInset + extraTopScroll, left: leftContentInset, bottom: 0, right: 0)
+    }
+
+    /// Changes how far the pages scroll without moving them, unless they were scrolled
+    /// into room that is now gone.
+    private func applyExtraTopScroll() {
+        guard let scrollView = internalScrollView else { return }
+        let clip = scrollView.contentView
+        let origin = clip.bounds.origin
+        scrollView.contentInsets = wantedContentInsets
+        clip.scroll(to: clip.constrainBoundsRect(NSRect(origin: origin, size: clip.bounds.size)).origin)
+        scrollView.reflectScrolledClipView(clip)
+    }
+
     private func applyContentInsets() {
         guard let scrollView = internalScrollView else { return }
         if scrollView.automaticallyAdjustsContentInsets { scrollView.automaticallyAdjustsContentInsets = false }
         // Let the canvas behind show around the pages (see `applyPageAppearance`).
         if scrollView.drawsBackground { scrollView.drawsBackground = false }
         if scrollView.contentView.drawsBackground { scrollView.contentView.drawsBackground = false }
-        let insets = scrollView.contentInsets
-        guard insets.top != topContentInset || insets.left != leftContentInset else { return }
-        scrollView.contentInsets = NSEdgeInsets(top: topContentInset, left: leftContentInset, bottom: 0, right: 0)
+        let insets = scrollView.contentInsets, wanted = wantedContentInsets
+        guard insets.top != wanted.top || insets.left != wanted.left else { return }
+        scrollView.contentInsets = wanted
         // Fit Width doesn't refit on an inset change alone (showing, hiding or resizing
         // the sidebar): switch it off and on to fit the new space.
         if autoScales {
