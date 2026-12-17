@@ -48,6 +48,7 @@ final class StoreEditsTests: XCTestCase {
         func save(as name: String, file: StaticString = #filePath, line: UInt = #line) throws -> FileBridge.Saved {
             let saved = try XCTUnwrap(bridge.save(pdf))
             XCTAssertEqual(bridge.unrecordedChanges, [], file: file, line: line)
+            XCTAssertNil(bridge.savedThroughCopy, "\(name): saved from the store alone", file: file, line: line)
             XCTAssertEqual(saved.problems, [], "\(name): what a save shouldn't do", file: file, line: line)
             try SaveIntegrityTests.write(saved.data, as: name)
             try bridge.didSave(saved.data, document: pdf)
@@ -76,13 +77,13 @@ final class StoreEditsTests: XCTestCase {
         let area = try XCTUnwrap(editor.selectedAnnotation as? StoreAnnotation)
         let x = area.bounds.minX + 60
         XCTAssertEqual(session.areas.count, before + 1)
-        session.step { editor.edit(area, actionName: "Colour") { $0.setColor(.systemGreen) } }
-        session.step { editor.edit(area, actionName: "Fill") { $0.setFill(true, opacity: 0.4) } }
-        session.step { editor.edit(area, actionName: "Opacity") { $0.setOpacity(0.6) } }
+        session.step { editor.edit(area, actionName: "Colour", .color(.systemGreen)) }
+        session.step { editor.edit(area, actionName: "Fill", .fill(true, opacity: 0.4, color: nil)) }
+        session.step { editor.edit(area, actionName: "Opacity", .opacity(0.6)) }
         session.step {
             editor.beginLiveEdit(area)
             for dx in stride(from: 10, through: 60, by: 10) {
-                editor.liveEdit(area) { $0.bounds = $0.bounds.offsetBy(dx: 10, dy: 0) }
+                editor.liveEdit(area, .bounds(area.bounds.offsetBy(dx: 10, dy: 0)))
                 _ = dx
             }
             editor.endLiveEdit(actionName: "Move")
@@ -160,7 +161,7 @@ final class StoreEditsTests: XCTestCase {
         session.step { editor.addArea(CGRect(x: 100, y: 200, width: 150, height: 90), on: last) }
         let area = try XCTUnwrap(editor.selectedAnnotation as? StoreAnnotation)
         session.step { editor.deletePages([0]) }
-        session.step { editor.edit(area, actionName: "Colour") { $0.setColor(.systemRed) } }
+        session.step { editor.edit(area, actionName: "Colour", .color(.systemRed)) }
         XCTAssertTrue(PDFAnnotation.sameColor(area.color, .systemRed))
         let saved = try session.save(as: "export-marks store page deleted.pdf")
         XCTAssertTrue(saved.incremental, saved.whyWhole ?? "")
@@ -206,15 +207,15 @@ final class StoreEditsTests: XCTestCase {
         session.step { editor.addInk(points: squiggle, on: page) }
         let ink = try XCTUnwrap(page.annotations.last as? StoreAnnotation)
         XCTAssertEqual(ink.type, "Ink")
-        session.step { editor.edit(ink, actionName: "Colour") { $0.setColor(.systemBlue) } }
-        session.step { editor.edit(ink, actionName: "Width") { $0.changeLineWidth(5) } }
+        session.step { editor.edit(ink, actionName: "Colour", .color(.systemBlue)) }
+        session.step { editor.edit(ink, actionName: "Width", .width(5)) }
 
         session.step { editor.addLine(through: [CGPoint(x: 300, y: 20), CGPoint(x: 360, y: 90), CGPoint(x: 450, y: 40)], on: page) }
         let line = try XCTUnwrap(editor.selectedAnnotation as? StoreAnnotation)
         XCTAssertTrue(line.isSpline)
-        session.step { editor.edit(line, actionName: "Arrows") { AnnotationFactory.setSpline(line.splinePoints!, arrows: .end, of: $0) } }
+        session.step { editor.edit(line, actionName: "Arrows", .line(line.splinePoints!, arrows: .end)) }
         // Straight: a Line annotation now, in the file too.
-        session.step { editor.edit(line, actionName: "Straighten") { AnnotationFactory.setSpline([CGPoint(x: 300, y: 20), CGPoint(x: 450, y: 40)], of: $0) } }
+        session.step { editor.edit(line, actionName: "Straighten", .line([CGPoint(x: 300, y: 20), CGPoint(x: 450, y: 40)], arrows: nil)) }
         XCTAssertEqual(line.type, "Line")
         XCTAssertEqual(session.store.document.object(line.objectID).dictionaryValue?.name("Subtype"), "Line")
         // Undone: a curve again.
@@ -253,7 +254,7 @@ final class StoreEditsTests: XCTestCase {
         XCTAssertEqual(drawing.lineWidth, 5)
 
         // Straight, saved: a Line annotation with its arrow.
-        session.step { editor.edit(line, actionName: "Straighten") { AnnotationFactory.setSpline([CGPoint(x: 300, y: 20), CGPoint(x: 450, y: 40)], of: $0) } }
+        session.step { editor.edit(line, actionName: "Straighten", .line([CGPoint(x: 300, y: 20), CGPoint(x: 450, y: 40)], arrows: nil)) }
         let straight = try session.save(as: "readme-example store line.pdf")
         let lineBack = try XCTUnwrap(PDFDocument(data: straight.data)?.page(at: 0)?.annotations.first { $0.type == "Line" })
         XCTAssertEqual(lineBack.endLineStyle, .openArrow)
@@ -329,7 +330,7 @@ final class StoreEditsTests: XCTestCase {
         XCTAssertNil(d["BS"])
         XCTAssertNotNil(d["AP"])
 
-        session.step { editor.edit(highlight, actionName: "Colour") { $0.setColor(.systemGreen) } }
+        session.step { editor.edit(highlight, actionName: "Colour", .color(.systemGreen)) }
         session.step { editor.setNote("Check this", of: highlight) }
         session.step { editor.applyMarkup(.underline, subtype: .underline, to: selection(100, 150)) }
         session.step { editor.applyMarkup(.underline, subtype: .squiggly, to: selection(160, 200)) }
@@ -436,7 +437,7 @@ final class StoreEditsTests: XCTestCase {
 
         // Recoloured, both halves; the link stays.
         session.step {
-            for member in [caret, strike] as [PDFAnnotation] { editor.edit(member, actionName: "Colour") { $0.setColor(.systemPurple) } }
+            for member in [caret, strike] as [PDFAnnotation] { editor.edit(member, actionName: "Colour", .color(.systemPurple)) }
         }
         XCTAssertEqual(try irt(strike), caret.objectID)
         // A file mark deleted, both halves; undone, both back and paired.
@@ -493,10 +494,10 @@ final class StoreEditsTests: XCTestCase {
         XCTAssertEqual(page.rotation, 90)
         let fileInk = try XCTUnwrap(page.annotations.first { $0.type == "Ink" } as? StoreAnnotation)
         XCTAssertTrue(fileInk.isSpline)
-        session.step { editor.edit(fileInk, actionName: "Move") { $0.bounds = $0.bounds.offsetBy(dx: 15, dy: -10) } }
+        session.step { editor.edit(fileInk, actionName: "Move", .bounds(fileInk.bounds.offsetBy(dx: 15, dy: -10))) }
         session.step { editor.addLine(through: [CGPoint(x: 300, y: 20), CGPoint(x: 360, y: 90), CGPoint(x: 450, y: 40)], on: page) }
         let line = try XCTUnwrap(editor.selectedAnnotation as? StoreAnnotation)
-        session.step { editor.edit(line, actionName: "Move") { $0.bounds = $0.bounds.offsetBy(dx: -20, dy: 5) } }
+        session.step { editor.edit(line, actionName: "Move", .bounds(line.bounds.offsetBy(dx: -20, dy: 5))) }
         session.step { editor.addArea(CGRect(x: 100, y: 30, width: 60, height: 40), on: page) }
 
         let saved = try session.save(as: "readme-example store turned page.pdf")
@@ -547,7 +548,7 @@ final class StoreEditsTests: XCTestCase {
         let before = picture()
         points[1] = CGPoint(x: 150, y: 20)   // the middle point pulled down
         session.editor.beginLiveEdit(line)
-        session.editor.liveEdit(line) { AnnotationFactory.setSpline(points, of: $0) }
+        session.editor.liveEdit(line, .line(points, arrows: nil))
         let dragging = picture()
         session.step { session.editor.endLiveEdit(actionName: "Move Point") }
         XCTAssertFalse(line.isBeingEdited)
@@ -581,7 +582,7 @@ final class StoreEditsTests: XCTestCase {
         let shown = try XCTUnwrap(page.annotations.first { $0.type == "Highlight" } as? StoreAnnotation)
         var last = withPopup
         for step in 1...3 {
-            session.step { session.editor.edit(shown, actionName: "Colour") { $0.setColor(step % 2 == 0 ? .systemYellow : .systemGreen) } }
+            session.step { session.editor.edit(shown, actionName: "Colour", .color(step % 2 == 0 ? .systemYellow : .systemGreen)) }
             session.step { session.editor.addArea(CGRect(x: 60 + Double(step) * 50, y: 20, width: 40, height: 25), on: page) }
             let saved = try session.save(as: "readme-example store popup \(step).pdf")
             XCTAssertTrue(saved.incremental, "save \(step): \(saved.whyWhole ?? "")")
@@ -653,7 +654,7 @@ final class StoreEditsTests: XCTestCase {
         XCTAssertEqual(try dictionary(box)["Contents"]?.textValue, "Hello again, box")
         var bold = box.textBoxFont
         bold.bold = true
-        session.step { editor.styleTextBox(box, actionName: "Bold") { $0.setTextBoxFont(bold) } }
+        session.step { editor.styleTextBox(box, actionName: "Bold", .font(bold)) }
         d = try dictionary(box)
         let boldDA = try XCTUnwrap(d["DA"]?.stringValue.map { String(decoding: $0.bytes, as: UTF8.self) })
         XCTAssertTrue(boldDA.contains("Bold"), boldDA)
@@ -665,7 +666,7 @@ final class StoreEditsTests: XCTestCase {
         let drawing = try dictionary(stamp)["AP"]?.dictionaryValue?["N"]
         XCTAssertNotNil(drawing)
         XCTAssertEqual(try dictionary(stamp).name("PostillaStamp"), "Check")
-        session.step { editor.edit(stamp, actionName: "Move") { $0.bounds = $0.bounds.offsetBy(dx: 20, dy: 0) } }
+        session.step { editor.edit(stamp, actionName: "Move", .bounds(stamp.bounds.offsetBy(dx: 20, dy: 0))) }
         XCTAssertEqual(try dictionary(stamp)["AP"]?.dictionaryValue?["N"], drawing)
         XCTAssertEqual(try dictionary(stamp)["Rect"]?.rectValue?.minX ?? 0, Double(stamp.bounds.minX), accuracy: 0.01)
 
@@ -723,7 +724,7 @@ final class StoreEditsTests: XCTestCase {
         let editor = EditorState(document: store.pdf)
         editor.store = store
         editor.undoManager = UndoManager()
-        editor.edit(standIn, actionName: "Colour") { $0.setColor(.systemPink) }
+        editor.edit(standIn, actionName: "Colour", .color(.systemPink))
         let d = try XCTUnwrap(store.document.object(standIn.objectID).dictionaryValue)
         XCTAssertNotNil(d["AP"], "an edit draws it")
     }
@@ -755,7 +756,7 @@ final class StoreEditsTests: XCTestCase {
         // Moved: only the place changes, and each keeps its drawing.
         for id in [line, note, box, area] {
             let before = try now(id)
-            session.step { editor.edit((try? standIn(id))!, actionName: "Move") { $0.bounds = $0.bounds.offsetBy(dx: 15, dy: 5) } }
+            session.step { let shown = (try? standIn(id))!; editor.edit(shown, actionName: "Move", .bounds(shown.bounds.offsetBy(dx: 15, dy: 5))) }
             let after = try now(id)
             XCTAssertEqual(after["Rect"]?.rectValue, CGRect(x: 115, y: 305, width: 100, height: 40))
             for key in Set(before.keys + after.keys) where !["Rect", "L", "CL", "M"].contains(key) && !key.string.hasPrefix("Postilla") {
@@ -766,15 +767,15 @@ final class StoreEditsTests: XCTestCase {
         XCTAssertEqual(try now(box)["CL"], .numbers([115, 305, 145, 335]))
 
         // Recoloured: the new colour and drawing, the rest the file's.
-        session.step { editor.edit((try? standIn(line))!, actionName: "Colour") { $0.setColor(.systemGreen) } }
+        session.step { editor.edit((try? standIn(line))!, actionName: "Colour", .color(.systemGreen)) }
         XCTAssertNotEqual(try now(line)["C"], cmyk)
         XCTAssertEqual(try now(line)["LE"], .array([.name("Slash"), .name("ROpenArrow")]))
         XCTAssertNotEqual(try now(line)["AP"]?.dictionaryValue?["N"], .reference(drawing))
         // One end changed: the other stays.
-        session.step { editor.edit((try? standIn(line))!, actionName: "Arrow") { $0.endLineStyle = .closedArrow } }
-        XCTAssertEqual(try now(line)["LE"], .array([.name("Slash"), .name("ClosedArrow")]))
+        session.step { let shown = (try? standIn(line))!; editor.edit(shown, actionName: "Arrow", .line(shown.splinePoints!, arrows: .end)) }
+        XCTAssertEqual(try now(line)["LE"], .array([.name("Slash"), .name("OpenArrow")]))
         // Another opacity replaces the file's.
-        session.step { editor.edit((try? standIn(line))!, actionName: "Opacity") { $0.setOpacity(0.8) } }
+        session.step { editor.edit((try? standIn(line))!, actionName: "Opacity", .opacity(0.8)) }
         XCTAssertNil(try now(line)["CA"])
         XCTAssertEqual(try now(line).number("PostillaOpacity") ?? 0, 0.8, accuracy: 0.001)
 
@@ -787,6 +788,114 @@ final class StoreEditsTests: XCTestCase {
 
         let saved = try session.save(as: "readme-example store kept.pdf")
         XCTAssertTrue(saved.incremental, saved.whyWhole ?? "")
+    }
+
+    /// Pages inserted from another file are the store's at once: their annotations keep all
+    /// their keys, are edited and undone as the others, and the pages move.
+    func testInsertedPagesAreTheStores() throws {
+        let session = try Session("readme-example.pdf"), editor = session.editor
+        let other = IncrementalSaveTests.manyKinds()
+        let count = session.pdf.pageCount
+        session.step { _ = try? editor.insertPages(fromData: other, at: count) }
+        XCTAssertEqual(session.pdf.pageCount, count + 2)
+        let page = try XCTUnwrap(session.pdf.page(at: count))
+        let square = try XCTUnwrap(page.annotations.first { $0.type == "Square" } as? StoreAnnotation)
+        let box = try XCTUnwrap(page.annotations.first { $0.type == "FreeText" } as? StoreAnnotation)
+        session.step { editor.edit(square, actionName: "Colour", .color(.systemGreen)) }
+        session.step { editor.edit(box, actionName: "Move", .bounds(box.bounds.offsetBy(dx: 20, dy: 10))) }
+        session.step { editor.addArea(CGRect(x: 400, y: 400, width: 50, height: 50), on: page) }
+        session.step { _ = editor.insertBlankPage(at: 0) }
+        session.step { _ = editor.movePages([session.pdf.index(for: page)], to: 0) }
+        XCTAssertTrue(session.pdf.page(at: 0) === page)
+        let saved = try session.save(as: "readme-example store pages inserted.pdf")
+        XCTAssertTrue(saved.incremental, saved.whyWhole ?? "")
+        let back = try Palimpsest.Document(data: saved.data), source = try Palimpsest.Document(data: other)
+        XCTAssertEqual(try back.pageCount, count + 3)
+        let now = Dictionary(uniqueKeysWithValues: try back.page(at: 0).annotations.map { ($0.name ?? "", $0.dictionary) })
+        XCTAssertEqual(now.count, 8)
+        for was in try source.page(at: 0).annotations {
+            let name = try XCTUnwrap(was.name), d = try XCTUnwrap(now[name], name)
+            let changed: Set<PDFName> = name == "square" ? ["C", "AP", "M"] : name == "box" ? ["Rect", "CL", "AP", "M"] : []
+            for (key, value) in was.dictionary where !changed.contains(key) && !["P", "Dest", "IRT"].contains(key) {
+                XCTAssertEqual(d[key], value, "\(name) /\(key.string)")
+            }
+        }
+        XCTAssertEqual(now["box"]?["CL"], .numbers([220, 110, 250, 140]))
+        // All undone after the save: the file's pages as they were.
+        while session.undo.canUndo { session.undo.undo() }
+        XCTAssertEqual(session.pdf.pageCount, count)
+        let undone = try session.save(as: "readme-example store pages inserted undone.pdf")
+        XCTAssertEqual(try Palimpsest.Document(data: undone.data).pageIDs, try Palimpsest.Document(data: session.original).pageIDs)
+    }
+
+    /// Every field of real forms filled, in the store and (the trial setting off) through
+    /// PDFKit's copy: the same values in the file, and the same look; undone, the file's own.
+    func testFormsAreFilledAsWithoutTheTrial() throws {
+        let apple = SaveIntegrityTests.data.deletingLastPathComponent()
+        for path in ["TestData/buttons.pdf", "Packages/Palimpsest/Tests/PalimpsestTests/Fixtures/form.pdf", "../desktop/tests/data/form.pdf"] {
+            let data = try Data(contentsOf: apple.appendingPathComponent(path))
+            let name = path.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: "..-", with: "")
+            func values(_ data: Data) throws -> [String: String] {
+                let d = try Palimpsest.Document(data: data)
+                return Dictionary(try XCTUnwrap(d.acroForm).fields.map { field in
+                    (field.fullName, "\(String(describing: d.value(of: field))) \(field.widgetIDs.map { d.object($0).dictionaryValue?.name("AS")?.string ?? "-" })")
+                }, uniquingKeysWith: { a, _ in a })
+            }
+            func fill(_ editor: EditorState, _ pdf: PDFDocument, step: (() -> Void) -> Void) -> Int {
+                var count = 0
+                for index in 0..<pdf.pageCount {
+                    for widget in pdf.page(at: index)!.annotations where widget.isWidget && widget.isFillableField {
+                        count += 1
+                        if widget.isCheckbox || widget.isRadioButton { step { editor.pressButton(widget) } }
+                        else if widget.isChoiceField { step { editor.setFieldValue(widget.choices?.last ?? "x", of: widget) } }
+                        else { step { editor.setFieldValue("Typed \(count)", of: widget) } }
+                    }
+                }
+                return count
+            }
+            let session = try Session(data: data)
+            XCTAssertGreaterThan(fill(session.editor, session.pdf, step: session.step), 0, path)
+            let saved = try session.save(as: "\(name) store filled.pdf")
+            XCTAssertTrue(saved.incremental, saved.whyWhole ?? "")
+
+            let plain = try XCTUnwrap(PDFDocument(data: data)), editor = EditorState(document: plain)
+            let bridge = try FileBridge(data: data, document: plain, options: .postilla)
+            _ = fill(editor, plain) { $0() }
+            let usual = try XCTUnwrap(bridge.save(plain))
+            XCTAssertTrue(usual.incremental, usual.whyWhole ?? "")
+            let (now, before) = (try values(saved.data), try values(usual.data))
+            for key in Set(now.keys).union(before.keys).sorted() { XCTAssertEqual(now[key], before[key], "\(path): \(key)") }
+            let (a, b) = (try XCTUnwrap(PDFDocument(data: saved.data)), try XCTUnwrap(PDFDocument(data: usual.data)))
+            XCTAssertLessThan(Self.difference(a, b), 0.002, "\(path): it looks otherwise")
+            let box = a.page(at: 0)!.bounds(for: .mediaBox)
+            if let muPDF = Self.muPDFDifference(saved.data, screen: session.pdf, in: box) { XCTAssertLessThan(muPDF, 0.02, "\(path): in MuPDF") }
+
+            while session.undo.canUndo { session.undo.undo() }
+            let undone = try session.save(as: "\(name) store filled undone.pdf")
+            XCTAssertEqual(try values(undone.data), try values(data), path)
+        }
+    }
+
+    /// A save while a new text box is typed in (an autosave) doesn't leave it there twice.
+    func testASaveWhileTypingKeepsOneBox() throws {
+        let session = try Session("readme-example.pdf"), editor = session.editor
+        let page = try XCTUnwrap(session.pdf.page(at: 0))
+        func boxes(_ data: Data) throws -> [String] {
+            try Palimpsest.Document(data: data).page(at: 0).annotations.filter { $0.subtype == "FreeText" }.map { $0.contents ?? "" }
+        }
+        let before = try boxes(session.original)
+        editor.addTextBox(topLeft: CGPoint(x: 100, y: 300), width: nil, on: page)
+        editor.textEditorChanged("Half")
+        let during = try XCTUnwrap(session.bridge.save(session.pdf))
+        try session.bridge.didSave(during.data, document: session.pdf)
+        editor.textEditorChanged("Half and the rest")
+        session.step { editor.endTextEditing() }
+        let after = try XCTUnwrap(session.bridge.save(session.pdf))
+        XCTAssertEqual(after.problems, [])
+        XCTAssertEqual(try boxes(after.data), before + ["Half and the rest"])
+        try session.bridge.didSave(after.data, document: session.pdf)
+        session.step { editor.addArea(CGRect(x: 50, y: 50, width: 60, height: 60), on: page) }
+        _ = try session.save(as: "readme-example store typed.pdf")
     }
 
     /// What an update writes that nothing uses: objects nothing the file uses refers to,

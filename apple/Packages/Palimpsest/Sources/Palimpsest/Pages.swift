@@ -147,6 +147,22 @@ public struct Page {
         return Annotation(id: id, dictionary: document.directValues(of: d))
     }
 
+    /// Makes every annotation of the page an object of its own (12.5.2 has /Annots hold
+    /// references; some files put the dictionaries there), and drops entries that are
+    /// nothing: then `annotationIDs` is what other readers list.
+    public func giveAnnotationsObjects() throws {
+        var page = try dictionary
+        guard let entries = document.value("Annots", in: page)?.arrayValue else { return }
+        let objects = entries.compactMap { entry -> PDFObject? in
+            if case .dictionary = entry { return .reference(document.add(entry)) }
+            guard case .reference(let id) = entry, document.object(id).dictionaryValue != nil || document.isUnreadable(id) else { return nil }
+            return entry
+        }
+        guard objects != entries else { return }
+        page["Annots"] = .array(objects)
+        document.set(id, to: .dictionary(page))
+    }
+
     /// Replaces the page's /Annots with `ids`, where it is: in the page or in the array
     /// object it refers to. Entries that aren't references stay after the annotation they
     /// follow.

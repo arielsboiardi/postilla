@@ -1,3 +1,4 @@
+import ObjectiveC
 import Palimpsest
 import PalimpsestKit
 import PDFKit
@@ -13,6 +14,25 @@ extension FileBridge.Options {
         writeCopy: { ReplaceLinks.standardData(of: $0) },
         prepareReadBack: { EditorState.readAppState(of: $0) },
         ignoredChanges: { $0.type == "Link" ? ["/A", "/Dest"] : [] })
+}
+
+extension PDFDocument {
+    private static var pageSourceKey = 0
+
+    /// The file of a document opened to take pages from, as Palimpsest reads it: pages
+    /// inserted from it are saved from there, not as PDFKit would write them. nil when
+    /// Palimpsest can't read it.
+    var pageSource: PageSource? { objc_getAssociatedObject(self, &Self.pageSourceKey) as? PageSource }
+
+    func notePageSource(_ data: Data) {
+        do {
+            let source = try PageSource(data: data)
+            guard source.pageCount == pageCount else { return }
+            objc_setAssociatedObject(self, &Self.pageSourceKey, source, .OBJC_ASSOCIATION_RETAIN)
+        } catch {
+            FileBridge.log.notice("Pages of this file are inserted by PDFKit: \(error.localizedDescription, privacy: .public)")
+        }
+    }
 }
 
 extension FileBridge {

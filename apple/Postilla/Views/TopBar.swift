@@ -474,13 +474,10 @@ private struct ColourPopover: View {
                 let opaque = picked.withAlphaComponent(1)
                 if target.kind == .text {
                     editor.applyStyle(to: target, actionName: "Change Text Colour",
-                                      annotation: { $0.fontColor = opaque }, tool: { $0.color = opaque })
+                                      annotation: [.textColor(opaque)], tool: { $0.color = opaque })
                     return
                 }
-                editor.applyStyle(to: target, actionName: "Change Colour", annotation: { annotation in
-                    annotation.setColor(opaque)
-                    if allowsOpacity { annotation.setOpacity(picked.alphaValue) }
-                }, tool: { style in
+                editor.applyStyle(to: target, actionName: "Change Colour", annotation: [.color(opaque)] + (allowsOpacity ? [.opacity(picked.alphaValue)] : []), tool: { style in
                     style.color = opaque
                     if allowsOpacity { style.opacity = Double(picked.alphaValue) }
                     // Without an outline, the fill is all there is to colour.

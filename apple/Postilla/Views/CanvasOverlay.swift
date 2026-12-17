@@ -383,7 +383,7 @@ private struct AnnotationBar: View {
                 if stamp.isRecolourable {
                     ColorDots(selection: stamp.color.withAlphaComponent(1), size: 15, presets: ColorPreset.stampInks) { color in
                         let ink = color.withAlphaComponent(1)
-                        editor.edit(stamp, actionName: "Change Color") { $0.color = ink }
+                        editor.edit(stamp, actionName: "Change Color", .color(ink))
                         editor.stampInks[stamp.content.inkKey] = ink
                     }
                     .padding(.horizontal, 4)
@@ -394,11 +394,8 @@ private struct AnnotationBar: View {
                 // Marks and notes have no line style: their opacity is part of the colour.
                 ColorDots(selection: annotation.supportsWidth ? annotation.color.withAlphaComponent(1) : annotation.color,
                           size: 15, allowsOpacity: !annotation.supportsWidth) { color in
-                    editor.edit(annotation, actionName: "Change Color") {
-                        $0.setColor(color.withAlphaComponent(1))
-                        if !$0.supportsWidth { $0.setOpacity(color.alphaValue) }
-                        $0.applyStoredStyle()
-                    }
+                    editor.edit(annotation, actionName: "Change Color",
+                                [.color(color)] + (annotation.supportsWidth ? [] : [.opacity(color.alphaValue)]))
                 }
                 .padding(.horizontal, 4)
 
@@ -415,19 +412,17 @@ private struct AnnotationBar: View {
                     // An open Line can have arrows; a drawing or a closed Line can't.
                     arrows: annotation.isSpline && !annotation.splineIsClosed ? annotation.lineArrows : nil,
                     onWidth: { width in
-                        editor.edit(annotation, actionName: "Change Thickness") { $0.changeLineWidth(width) }
+                        editor.edit(annotation, actionName: "Change Thickness", .width(width))
                     },
                     onDash: { dash in
-                        editor.edit(annotation, actionName: "Change Line Style") { $0.setLineDash(dash) }
+                        editor.edit(annotation, actionName: "Change Line Style", .dash(dash))
                     },
                     onOpacity: { opacity in
-                        editor.edit(annotation, actionName: "Change Opacity") { $0.setOpacity(opacity) }
+                        editor.edit(annotation, actionName: "Change Opacity", .opacity(opacity))
                     },
                     onArrows: { arrows in
                         guard let points = annotation.splinePoints else { return }
-                        editor.edit(annotation, actionName: "Change Arrows") {
-                            AnnotationFactory.setSpline(points, arrows: arrows, of: $0)
-                        }
+                        editor.edit(annotation, actionName: "Change Arrows", .line(points, arrows: arrows))
                     })
             }
             #endif
@@ -466,7 +461,7 @@ private struct TextBoxBar: View {
         let _ = editor.revision // refresh after changes
         HStack(spacing: 2) {
             ColorDots(selection: annotation.textColor, size: 15, presets: ColorPreset.text) { color in
-                editor.edit(annotation, actionName: "Change Text Colour") { $0.fontColor = color.withAlphaComponent(1) }
+                editor.edit(annotation, actionName: "Change Text Colour", .textColor(color))
             }
             .padding(.horizontal, 4)
 
@@ -477,12 +472,12 @@ private struct TextBoxBar: View {
             TextStyleButton(
                 font: annotation.textBoxFont, alignment: annotation.textBoxAlignment,
                 background: annotation.textBoxBackground,
-                onFont: { font in editor.edit(annotation, actionName: "Change Font") { $0.setTextBoxFont(font) } },
+                onFont: { font in editor.edit(annotation, actionName: "Change Font", .font(font)) },
                 onAlignment: { alignment in
-                    editor.edit(annotation, actionName: "Change Alignment") { $0.setTextBoxAlignment(alignment) }
+                    editor.edit(annotation, actionName: "Change Alignment", .alignment(alignment))
                 },
                 onBackground: { background in
-                    editor.edit(annotation, actionName: "Change Background") { $0.setTextBoxBackground(background) }
+                    editor.edit(annotation, actionName: "Change Background", .background(background))
                 })
             #endif
 
@@ -717,29 +712,27 @@ private struct AnnotationAreaParts: View {
             fillColor: annotation.fillFollowsOutline ? nil : annotation.fillColor,
             outlineColor: annotation.color.withAlphaComponent(1),
             onOutline: { outlined in
-                editor.edit(annotation, actionName: outlined ? "Add Outline" : "Remove Outline") {
-                    $0.setOutline(outlined, width: tool.width, dash: tool.dash)
-                }
+                editor.edit(annotation, actionName: outlined ? "Add Outline" : "Remove Outline",
+                            .outline(outlined, width: tool.width, dash: tool.dash))
             },
             onFill: { filled in
-                editor.edit(annotation, actionName: filled ? "Add Fill" : "Remove Fill") {
-                    $0.setFill(filled, opacity: tool.fillOpacity, color: tool.fillColor)
-                }
+                editor.edit(annotation, actionName: filled ? "Add Fill" : "Remove Fill",
+                            .fill(filled, opacity: tool.fillOpacity, color: tool.fillColor))
             },
             onWidth: { width in
-                editor.edit(annotation, actionName: "Change Thickness") { $0.changeLineWidth(width) }
+                editor.edit(annotation, actionName: "Change Thickness", .width(width))
             },
             onDash: { dash in
-                editor.edit(annotation, actionName: "Change Line Style") { $0.setLineDash(dash) }
+                editor.edit(annotation, actionName: "Change Line Style", .dash(dash))
             },
             onOpacity: { opacity in
-                editor.edit(annotation, actionName: "Change Opacity") { $0.setOpacity(opacity) }
+                editor.edit(annotation, actionName: "Change Opacity", .opacity(opacity))
             },
             onFillOpacity: { opacity in
-                editor.edit(annotation, actionName: "Change Fill") { $0.setFill(true, opacity: opacity) }
+                editor.edit(annotation, actionName: "Change Fill", .fill(true, opacity: opacity, color: nil))
             },
             onFillColor: { fill in
-                editor.edit(annotation, actionName: "Change Fill Colour") { $0.setFillColor(fill) }
+                editor.edit(annotation, actionName: "Change Fill Colour", .fillColor(fill))
             })
     }
 }

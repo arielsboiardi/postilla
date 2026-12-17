@@ -72,6 +72,33 @@ public final class FileBridge {
     /// stay in `annotations`).
     private var takenOut: [ObjectIdentifier: (page: PDFPage, id: ObjectID)] = [:]
 
+    /// Pages inserted from other files since the last save (`noteInserted`).
+    private var inserted: [ObjectIdentifier: Inserted] = [:]
+
+    /// Popups PDFKit gave the notes of inserted pages, which their files don't have: not
+    /// saved. (Held, as the rest are.)
+    private var madePopups: [ObjectIdentifier: PDFAnnotation] = [:]
+
+    private struct Inserted {
+        let page: PDFPage
+        let source: PageSource
+        let index: Int
+        /// Its annotations, their objects the source's.
+        var annotations: [ObjectIdentifier: Known]
+        /// The keys PDFKit held of each when it was inserted: no edit can have removed another.
+        var held: [ObjectIdentifier: Set<String>]
+    }
+
+    private func known(_ annotation: PDFAnnotation) -> Known? {
+        // One of a page the store inserted, or a field it filled: as the store shows it.
+        if let shown = store?.shown(annotation) {
+            return Known(annotation: annotation, id: shown.id, version: shown.version, fingerprint: shown.fingerprint)
+        }
+        let found = annotations[ObjectIdentifier(annotation)]
+            ?? annotation.page.flatMap { inserted[ObjectIdentifier($0)]?.annotations[ObjectIdentifier(annotation)] }
+        return found?.annotation === annotation ? found : nil
+    }
+
     private struct Known {
         let annotation: PDFAnnotation
         let id: ObjectID
@@ -83,6 +110,10 @@ public final class FileBridge {
     /// Changes that no edit recorded but the fingerprint saw (logged; saved all the same).
     /// Each is a bug in recording edits, or something PDFKit changed on its own.
     public private(set) var unrecordedChanges: [String] = []
+
+    /// With a store: why the last save took changes from PDFKit's copy all the same (what
+    /// PDFKit's document had that the store lacked); nil when it was the store's alone.
+    public private(set) var savedThroughCopy: String?
 
     public enum Unmatched: LocalizedError {
         case encrypted, damaged, pageCount(file: Int, pdfKit: Int), annotations(page: Int)
@@ -118,6 +149,8 @@ public final class FileBridge {
     struct Plan {
         struct Page {
             var id: ObjectID?
+            /// A page inserted from another file: its annotations' objects are that file's.
+            var isInserted = false
             /// `owned`: a stand-in of the store's.
             var annotations: [(type: String?, correspondence: AnnotationCorrespondence, owned: Bool)]
         }
@@ -136,14 +169,14 @@ public final class FileBridge {
         var edited = Set<ObjectIdentifier>()
         for index in 0..<document.pageCount {
             for annotation in document.page(at: index)?.annotations ?? [] {
-                if let known = annotations[ObjectIdentifier(annotation)], annotation.editVersion != known.version {
+                if let known = known(annotation), annotation.editVersion != known.version {
                     edited.insert(ObjectIdentifier(annotation))
                 }
             }
         }
         for index in 0..<document.pageCount {
             for annotation in document.page(at: index)?.annotations ?? [] {
-                guard let known = annotations[ObjectIdentifier(annotation)], known.annotation === annotation else { continue }
+                guard let known = known(annotation) else { continue }
                 let isEdited = edited.contains(ObjectIdentifier(annotation))
                 // /P is where the annotation is, which PDFKit sets when it's put (back) on
                 // its page: not an edit.
@@ -164,12 +197,14 @@ public final class FileBridge {
             let page = document.page(at: index)
             let known = page.flatMap { pages[ObjectIdentifier($0)] }
             return Plan.Page(
-                id: known?.page === page ? known?.id : page.flatMap { takenOut[ObjectIdentifier($0)]?.id },
+                id: page.flatMap { store?.pageID(of: $0) }
+                    ?? (known?.page === page ? known?.id : page.flatMap { takenOut[ObjectIdentifier($0)]?.id }),
+                isInserted: page.map { store?.pageID(of: $0) == nil && inserted[ObjectIdentifier($0)] != nil } ?? false,
                 annotations: (page?.annotations ?? []).map { annotation in
                     // The store's: kept as the store has it.
                     if let standIn = annotation as? StoreAnnotation { return (annotation.type, .unchanged(standIn.objectID), true) }
-                    guard let original = annotations[ObjectIdentifier(annotation)], original.annotation === annotation else {
-                        return (annotation.type, .new, false)
+                    guard let original = self.known(annotation) else {
+                        return (annotation.type, madePopups[ObjectIdentifier(annotation)] == nil ? .new : .omitted, false)
                     }
                     let isChanged = changed.contains(ObjectIdentifier(annotation))
                         || Self.fieldName(of: annotation).map(changedFields.contains) == true
@@ -195,9 +230,108 @@ public final class FileBridge {
     private func edited(plan: Plan, copy: Data, of pdf: PDFDocument) throws -> Palimpsest.Document {
         let edited = try Palimpsest.Document(data: copy)
         let document = try store?.document.copy() ?? Palimpsest.Document(data: data)
+        let (plan, imported) = try importInserted(plan, of: pdf, into: document)
         try document.adoptEdits(from: edited, pages: Self.correspondences(plan, copy: edited, original: document))
+        for (id, before, held) in imported { Self.restore(before, to: id, held: held, in: document) }
         try Self.writeTextBoxFonts(of: pdf, plan: plan, into: document)
         return document
+    }
+
+    // MARK: Pages from other files
+
+    /// Tells the bridge that `page`, inserted into the document, is a copy of page `index`
+    /// of `source`: a save takes it from that file, with the changes made to it since.
+    /// Returns why it can't (PDFKit's copy is saved then), or nil.
+    @discardableResult
+    public func noteInserted(_ page: PDFPage, from source: PageSource, index: Int) -> String? {
+        do {
+            let filePage = try source.document.page(at: index)
+            let ids = try filePage.annotationIDs
+            // A page that can't be copied whole is found out now.
+            try Palimpsest.Document().importPages([index], of: source.document, at: 0)
+            var entry = Inserted(page: page, source: source, index: index, annotations: [:], held: [:])
+            let listed = page.annotations
+            for (position, annotation) in try pairs(ids, listed, in: source.document, page: index) {
+                guard let annotation else { continue }
+                let key = ObjectIdentifier(annotation)
+                let values = Self.fingerprint(annotation)
+                entry.annotations[key] = Known(annotation: annotation, id: ids[position], version: annotation.editVersion, fingerprint: values)
+                entry.held[key] = Set(values.keys)
+            }
+            inserted[ObjectIdentifier(page)] = entry
+            for popup in listed where popup.type == "Popup" && entry.annotations[ObjectIdentifier(popup)] == nil {
+                madePopups[ObjectIdentifier(popup)] = popup
+            }
+            return nil
+        } catch {
+            let why = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+            Self.log.notice("An inserted page is saved from PDFKit's copy: \(why, privacy: .public)")
+            return why
+        }
+    }
+
+    /// Imports the plan's inserted pages into `document` from their files; returns the plan
+    /// with their new objects, and the inserted annotations that were changed, each as
+    /// imported and with the keys PDFKit held of it.
+    private func importInserted(_ plan: Plan, of pdf: PDFDocument, into document: Palimpsest.Document) throws
+        -> (Plan, [(id: ObjectID, before: PDFDictionary, held: Set<String>)]) {
+        var plan = plan
+        var changed: [(id: ObjectID, before: PDFDictionary, held: Set<String>)] = []
+        // Pages of one file together, so that links between them hold.
+        var bySource: [ObjectIdentifier: [(planned: Int, entry: Inserted)]] = [:]
+        var order: [ObjectIdentifier] = []
+        for (index, planned) in plan.pages.enumerated() where planned.isInserted {
+            guard let page = pdf.page(at: index), let entry = inserted[ObjectIdentifier(page)] else { continue }
+            let key = ObjectIdentifier(entry.source)
+            if bySource[key] == nil { order.append(key) }
+            bySource[key, default: []].append((index, entry))
+        }
+        for key in order {
+            let items = bySource[key]!, source = items[0].entry.source.document
+            let result = try document.importPages(items.map(\.entry.index), of: source, at: document.pageCount)
+            for (item, id) in zip(items, result.pageIDs) {
+                let theirs = try source.page(at: item.entry.index).annotationIDs
+                let ours = try Palimpsest.Page(document: document, id: id).annotationIDs
+                guard theirs.count == ours.count else { throw Unmatched.annotations(page: item.planned) }
+                let copies = Dictionary(zip(theirs.map(\.number), ours)) { first, _ in first }
+                let shown = pdf.page(at: item.planned)?.annotations ?? []
+                plan.pages[item.planned].id = id
+                for (i, annotation) in plan.pages[item.planned].annotations.enumerated() where i < shown.count {
+                    let name = shown[i].value(forAnnotationKey: .name) as? String
+                    func copy(_ id: ObjectID) throws -> ObjectID {
+                        guard let copy = copies[id.number] else { throw Unmatched.annotations(page: item.planned) }
+                        // Renamed by the app, for a name of its own in this document.
+                        if let name, var d = document.object(copy).dictionaryValue, let old = document.value("NM", in: d)?.textValue, old != name {
+                            d["NM"] = .text(name)
+                            document.set(copy, to: .dictionary(d))
+                        }
+                        return copy
+                    }
+                    switch annotation.correspondence {
+                    case .unchanged(let id): plan.pages[item.planned].annotations[i].correspondence = .unchanged(try copy(id))
+                    case .changed(let id):
+                        let copy = try copy(id)
+                        plan.pages[item.planned].annotations[i].correspondence = .changed(copy)
+                        changed.append((copy, document.object(copy).dictionaryValue ?? [:], item.entry.held[ObjectIdentifier(shown[i])] ?? []))
+                    default: break
+                    }
+                }
+            }
+        }
+        return (plan, changed)
+    }
+
+    /// Puts back the keys of an inserted page's annotation that an edit can't have changed:
+    /// those PDFKit never held, and so didn't write.
+    private static func restore(_ before: PDFDictionary, to id: ObjectID, held: Set<String>, in document: Palimpsest.Document) {
+        guard var d = document.object(id).dictionaryValue else { return }
+        // Its drawing is the new one, and rich text goes with the text (`adoptEdits`).
+        let decided: Set<PDFName> = ["AP", "AS", "RC", "DS", "Popup"]
+        for (key, value) in before where d[key] == nil && !held.contains("/" + key.string) && !decided.contains(key) {
+            d[key] = value
+        }
+        Annotation.moveCallout(in: &d, from: document.value("Rect", in: before)?.rectValue)
+        document.set(id, to: .dictionary(d))
     }
 
     /// What saving `document` would write, as a Palimpsest document, without saving: to
@@ -205,6 +339,7 @@ public final class FileBridge {
     /// the store has them and the rest as PDFKit does. Throws when it can't be made.
     public func currentDocument(of document: PDFDocument) throws -> Palimpsest.Document {
         let plan = plan(for: document, reporting: false)
+        if let store, outsideStore(plan, of: document) == nil { return try store.document.copy() }
         guard let copy = options.writeCopy(document) else { throw Unmatched.readBack(page: nil, "PDFKit can't write it") }
         return try edited(plan: plan, copy: copy, of: document)
     }
@@ -375,6 +510,20 @@ public final class FileBridge {
         // What changed is worked out before the copy is written, which may adjust the
         // document for writing.
         var plan = plan(for: document)
+        savedThroughCopy = nil
+        if let store {
+            if let what = outsideStore(plan, of: document) {
+                savedThroughCopy = what
+                Self.log.notice("Saving through PDFKit's copy: \(what, privacy: .public)")
+            } else {
+                do {
+                    return checked(Saved(data: try savedAlone(store, plan: plan, of: document), incremental: true, whyWhole: nil))
+                } catch {
+                    savedThroughCopy = String(describing: error)
+                    Self.log.error("The store couldn't be saved by itself: \(String(describing: error), privacy: .public)")
+                }
+            }
+        }
         guard let copy = options.writeCopy(document) else { return nil }
         do {
             var saved = try savedData(plan: plan, copy: copy, of: document)
@@ -401,6 +550,54 @@ public final class FileBridge {
             Self.log.notice("Can't save as an update: \(why, privacy: .public)")
             return checked(Saved(data: copy, incremental: false, whyWhole: why))
         }
+    }
+
+    /// What PDFKit's document holds that the store doesn't, so that a save must take it
+    /// from PDFKit's copy; nil when the store has everything.
+    private func outsideStore(_ plan: Plan, of pdf: PDFDocument) -> String? {
+        guard let store else { return "there's no store" }
+        guard let ids = try? store.document.pageIDs, ids.count == plan.pages.count else { return "another number of pages" }
+        for (index, planned) in plan.pages.enumerated() {
+            guard let page = pdf.page(at: index), planned.id?.number == ids[index].number, store.pageID(of: page) != nil else {
+                return "page \(index + 1) isn't the store's"
+            }
+            guard let rotation = try? Palimpsest.Page(document: store.document, id: ids[index]).rotation,
+                  (page.rotation - rotation) % 360 == 0 else { return "page \(index + 1) is turned" }
+            var paired = 0
+            for annotation in planned.annotations where !annotation.owned {
+                switch annotation.correspondence {
+                case .unchanged: paired += 1
+                case .omitted: break
+                case .changed(let id): return "\(annotation.type ?? "annotation") \(id.number) changed"
+                case .new: return "a new \(annotation.type ?? "annotation") on page \(index + 1)"
+                }
+            }
+            if paired != store.pairedCount(on: page) { return "an annotation taken off page \(index + 1)" }
+        }
+        return nil
+    }
+
+    /// The store's document as a file, without PDFKit's copy: PDFKit's writer isn't used.
+    private func savedAlone(_ store: EditableFile, plan: Plan, of pdf: PDFDocument) throws -> Data {
+        guard store.document.hasChanges else { return data }
+        let document = try store.document.copy()
+        document.setModificationDate(Date())
+        let saved = try document.savedData()
+        // PDFKit reads the same pages and annotations in it.
+        try checkReadBack(saved, of: pdf, plan: plan, copy: saved)
+        #if DEBUG
+        // What PDFKit would have saved and this save lacks, if anything: an edit that
+        // never reached the store.
+        if Self.checksSaves, let copy = options.writeCopy(pdf) {
+            let missed = (try? checkReadBack(saved, of: pdf, plan: plan, copy: copy)) ?? [(0, 0, "it can't be compared with PDFKit's copy")]
+            for (page, _, what) in missed {
+                unrecordedChanges.append("page \(page + 1): \(what)")
+                Self.log.fault("The store lacks what PDFKit shows on page \(page + 1): \(what, privacy: .public)")
+            }
+        }
+        #endif
+        Self.log.info("Saved \(saved.count - self.data.count) bytes from the store")
+        return saved
     }
 
     /// The document was saved as `saved` (by this bridge or by PDFKit): later saves build
@@ -436,26 +633,12 @@ public final class FileBridge {
             // a note made in this session).
             let entries = file.value("Annots", in: try filePage.dictionary)?.arrayValue?.count ?? 0
             guard entries == allIDs.count else { throw Unmatched.annotations(page: index) }
-            let types = annotationIDs.map { file.object($0).dictionaryValue?.name("Subtype")?.string }
-            guard let pairs = Self.align(types, listed.map(\.type)) else { throw Unmatched.annotations(page: index) }
-            for (position, listedIndex) in pairs {
-                if let position, let listedIndex {
-                    let annotation = listed[listedIndex]
-                    let id = annotationIDs[position]
-                    // Order and subtype pair them; their place and name must agree too.
-                    let d = file.object(id).dictionaryValue
-                    let rect = d?["Rect"].flatMap { file.resolve($0).rectValue }?.standardized
-                    let name = d?["NM"].flatMap { file.resolve($0).textValue }
-                    if let rect, !Self.sameplace(annotation, rect) {
-                        throw Unmatched.annotation(page: index, "\(annotation.type ?? "annotation") at \(annotation.bounds)")
-                    }
-                    if let name, let theirs = annotation.value(forAnnotationKey: .name) as? String, theirs != name {
-                        throw Unmatched.annotation(page: index, "\(annotation.type ?? "annotation") \(theirs)")
-                    }
-                    annotations[ObjectIdentifier(annotation)] = Known(annotation: annotation, id: id,
+            for (position, annotation) in try pairs(annotationIDs, listed, in: file, page: index, checkingNames: true) {
+                if let annotation {
+                    annotations[ObjectIdentifier(annotation)] = Known(annotation: annotation, id: annotationIDs[position],
                                                                       version: annotation.editVersion,
                                                                       fingerprint: Self.fingerprint(annotation))
-                } else if let position {
+                } else {
                     // A popup in the file PDFKit doesn't list: it must belong to a note here.
                     guard let parent = file.object(annotationIDs[position]).dictionaryValue?.reference("Parent"),
                           allIDs.contains(where: { $0.number == parent.number }) else {
@@ -464,6 +647,8 @@ public final class FileBridge {
                 }
             }
         }
+        // Inserted pages that were saved are the file's now.
+        for index in 0..<pdf.pageCount { if let page = pdf.page(at: index) { inserted[ObjectIdentifier(page)] = nil } }
         // Pages taken out: kept in the file outside the tree, but for those with form
         // fields, which leave the form.
         let shown = Set((0..<pdf.pageCount).compactMap { pdf.page(at: $0).map(ObjectIdentifier.init) })
@@ -480,10 +665,33 @@ public final class FileBridge {
         if file.file?.wasRepaired == true { throw Unmatched.damaged }
     }
 
+    /// Pairs a page's annotations in a file with those PDFKit lists: by order and subtype;
+    /// their place must agree too, and (`checkingNames`) their name. A popup PDFKit doesn't
+    /// list comes alone.
+    private func pairs(_ ids: [ObjectID], _ listed: [PDFAnnotation], in file: Palimpsest.Document, page: Int,
+                       checkingNames: Bool = false) throws -> [(position: Int, annotation: PDFAnnotation?)] {
+        let types = ids.map { file.object($0).dictionaryValue?.name("Subtype")?.string }
+        guard let pairs = Self.align(types, listed.map(\.type)) else { throw Unmatched.annotations(page: page) }
+        return try pairs.compactMap { position, listedIndex in
+            guard let position else { return nil }
+            guard let listedIndex else { return (position, nil) }
+            let annotation = listed[listedIndex]
+            let d = file.object(ids[position]).dictionaryValue
+            if let rect = d?["Rect"].flatMap({ file.resolve($0).rectValue })?.standardized, !Self.sameplace(annotation, rect) {
+                throw Unmatched.annotation(page: page, "\(annotation.type ?? "annotation") at \(annotation.bounds)")
+            }
+            if checkingNames, let name = d?["NM"].flatMap({ file.resolve($0).textValue }),
+               let theirs = annotation.value(forAnnotationKey: .name) as? String, theirs != name {
+                throw Unmatched.annotation(page: page, "\(annotation.type ?? "annotation") \(theirs)")
+            }
+            return (position, annotation)
+        }
+    }
+
     /// Whether `annotation` is where `rect` (its /Rect in the file) says. PDFKit shows
     /// the icons of notes (and of attachments and sounds) 24 points wide, at their top left
     /// corner.
-    private static func sameplace(_ annotation: PDFAnnotation, _ rect: CGRect) -> Bool {
+    static func sameplace(_ annotation: PDFAnnotation, _ rect: CGRect) -> Bool {
         guard ["Text", "FileAttachment", "Sound"].contains(annotation.type ?? "") else { return near(annotation.bounds, rect) }
         let bounds = annotation.bounds.standardized
         return abs(bounds.minX - rect.minX) < 0.5 && abs(bounds.maxY - rect.maxY) < 0.5
@@ -511,6 +719,16 @@ public final class FileBridge {
             throw Unmatched.readBack(page: nil, "\(reread.pageCount) pages instead of \(document.pageCount)")
         }
         let alternative = PDFDocument(data: copy)
+        // Whether the file's choice field has the value of the option shown: asked of the
+        // file, as PDFKit (27.2) takes a value for another option's when only some options
+        // have a value of their own.
+        var form: Document?
+        func choiceHolds(_ shown: String, fieldNamed name: String?) -> Bool {
+            if form == nil { form = try? Document(data: saved) }
+            guard let form, let field = form.acroForm?.fields.first(where: { $0.fullName == name && $0.kind == .choice }),
+                  let value = form.value(of: field)?.textValue else { return false }
+            return value == shown || form.options(of: field).contains { $0.text == shown && $0.export == value }
+        }
         options.prepareReadBack(reread)
         alternative.map(options.prepareReadBack)
         for index in 0..<document.pageCount {
@@ -545,9 +763,20 @@ public final class FileBridge {
                 // A difference counts where the copy shows the annotation as on screen, or
                 // where the bridge writes the key itself (in an annotation it writes).
                 let ignored = options.ignoredChanges(shown[s])
+                // What PDFKit's copy of an inserted page never had, its file does.
+                let held = inserted[ObjectIdentifier(page)].map { $0.held[ObjectIdentifier(shown[s])] ?? [] }
                 let lost = Self.differences(screen, file).filter { key in
                     if ignored.contains(key) { return false }
-                    if let a = screen[key], let b = file[key], Self.sameButForRounding(a, b) { return false }
+                    if let held {
+                        if screen[key] == nil, !held.contains(key) { return false }
+                        // A field is renamed where the document has one of its name.
+                        if key == "/T", shown[s].type == "Widget" { return false }
+                    }
+                    if let a = screen[key], let b = file[key] {
+                        if Self.sameButForRounding(a, b) { return false }
+                        if key == "/V", shown[s].type == "Widget", shown[s].widgetFieldType == .choice,
+                           choiceHolds(shown[s].widgetStringValue ?? "", fieldNamed: read[r].fieldName) { return false }
+                    }
                     if screen[key] == nil, Self.addedBySaving.contains(key) { return false }
                     if Self.writtenByTheBridge[shown[s].type ?? ""]?.contains(key) == true { return true }
                     return copied.map { $0[key] == screen[key] } ?? true
@@ -583,7 +812,7 @@ public final class FileBridge {
 
     /// A widget's field name. (PDFKit's `fieldName` reads /T, which in other annotations
     /// is their author.)
-    private static func fieldName(of annotation: PDFAnnotation) -> String? {
+    static func fieldName(of annotation: PDFAnnotation) -> String? {
         annotation.type == "Widget" ? annotation.fieldName : nil
     }
 
@@ -619,8 +848,20 @@ public final class FileBridge {
         var result: [String: String] = [:]
         for (key, value) in annotation.annotationKeyValues {
             let key = "\(key)"
-            if comparable, ["/P", "/Popup", "/Parent", "/AAPL:AKExtras", "/AP"].contains(key) { continue }
+            // (A field's default, /DV, isn't edited; PDFKit makes one up of the value it reads.)
+            if comparable, ["/P", "/Popup", "/Parent", "/AAPL:AKExtras", "/AP", "/DV"].contains(key) { continue }
             result[key] = describe(value, comparable: comparable)
+        }
+        if annotation.type == "Widget", [.text, .choice].contains(annotation.widgetFieldType), let shown = annotation.widgetStringValue {
+            // What it shows: a value set through another widget of the field reaches this
+            // one's keys only when it's asked for.
+            if !shown.isEmpty || result["/V"] != nil { result["/V"] = describe(shown, comparable: comparable) }
+            // PDFKit holds a choice as the value it stands for until something asks for it, and
+            // as the text it's shown as from then on: the value either way.
+            if annotation.widgetFieldType == .choice, let texts = annotation.choices, let values = annotation.values,
+               texts.count == values.count, !values.contains(shown), let index = texts.firstIndex(of: shown) {
+                result["/V"] = describe(values[index], comparable: comparable)
+            }
         }
         return result
     }

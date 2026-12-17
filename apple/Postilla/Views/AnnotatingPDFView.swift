@@ -340,7 +340,7 @@ final class AnnotatingPDFView: PDFView {
         guard let move, let editor else { return false }
         let point = convert(viewPoint, to: move.page)
         let dx = point.x - move.start.x, dy = point.y - move.start.y
-        editor.liveEdit(move.annotation) { $0.bounds = move.origin.offsetBy(dx: dx, dy: dy) }
+        editor.liveEdit(move.annotation, .bounds(move.origin.offsetBy(dx: dx, dy: dy)))
         return true
     }
 
@@ -585,7 +585,7 @@ final class AnnotatingPDFView: PDFView {
             guard points.indices.contains(edit.index) else { return true }
             points[edit.index] = point
         }
-        editor.liveEdit(edit.annotation) { AnnotationFactory.setSpline(points, of: $0) }
+        editor.liveEdit(edit.annotation, .line(points, arrows: nil))
         return true
     }
 
@@ -605,7 +605,7 @@ final class AnnotatingPDFView: PDFView {
               let annotation = editor.selectedAnnotation, var points = annotation.splinePoints,
               points.count > (annotation.splineIsClosed ? 3 : 2) else { return false }
         points.remove(at: index)
-        editor.edit(annotation, actionName: "Remove Point") { AnnotationFactory.setSpline(points, of: $0) }
+        editor.edit(annotation, actionName: "Remove Point", .line(points, arrows: nil))
         if let page = annotation.page { annotationsChanged(on: page) }
         editor.refreshOverlays()
         return true
@@ -656,14 +656,8 @@ final class AnnotatingPDFView: PDFView {
                           y: resize.handle.y < 0 ? resize.origin.maxY - height : resize.origin.minY,
                           width: width, height: height)
         }
-        editor.liveEdit(resize.annotation) {
-            $0.bounds = rect
-            // A text box takes the new width and wraps to it; its height follows the text.
-            if isTextBox {
-                $0.growsWithText = false
-                $0.fitText()
-            }
-        }
+        // A text box takes the new width and wraps to it; its height follows the text.
+        editor.liveEdit(resize.annotation, isTextBox ? .textFrame(rect) : .bounds(rect))
         return true
     }
 
@@ -745,7 +739,7 @@ final class AnnotatingPDFView: PDFView {
               !(selection.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return true }
         let rects = TextLineGeometry.lineRects(for: selection, on: edit.page)
         guard !rects.isEmpty else { return true }
-        editor.liveEdit(edit.annotation) { AnnotationFactory.setLines(rects, of: $0) }
+        editor.liveEdit(edit.annotation, .lines(rects))
         if let caret = rangeCaret?.caret,
            let bounds = AnnotationFactory.replaceCaretBounds(after: edit.annotation, on: edit.page) {
             caret.bounds = bounds
@@ -767,7 +761,7 @@ final class AnnotatingPDFView: PDFView {
             let after = caret.bounds
             caret.bounds = before
             stamp.apply(to: caret)
-            editor?.edit(caret, actionName: "Change Range") { $0.bounds = after }
+            editor?.edit(caret, actionName: "Change Range", .bounds(after))
         }
         return true
     }

@@ -4,10 +4,9 @@ import PDFKit
 
 // The trial setting "Edit without PDFKit" (`ReadingSettings.palimpsestAreas`): the
 // annotations Postilla makes are kept by Palimpsest (`EditableFile`) and shown by PDFKit through
-// stand-ins. Postilla's editing code still changes a stand-in's PDFKit properties, as for
-// any annotation; each edit then becomes a change to the file's objects, its keys
-// written by `StoreKeys` and its appearance drawn by Palimpsest (areas) or by PDFKit as a
-// brush (the rest), and is undone by putting the objects back.
+// stand-ins. An edit (`AnnotationEdit`) changes the keys of the file it is about, its
+// appearance is drawn by Palimpsest (areas) or by PDFKit as a brush (the rest), and it is
+// undone by putting the objects back. The stand-in then shows what the file has.
 
 extension EditableFile {
     /// The types Postilla edits in Palimpsest, every type it makes: areas, drawings and
@@ -28,8 +27,9 @@ extension EditableFile {
     }
 }
 
-/// An annotation's keys, from the properties Postilla's editing code gives it: what
-/// PDFKit's writer did, done by Postilla, for the types Palimpsest keeps.
+/// The keys of the annotations Postilla makes, for the types Palimpsest keeps: what PDFKit's
+/// writer did, done by Postilla (`write`, for a new one), and the parts an edit changes
+/// (`AnnotationEdit.write`).
 enum StoreKeys {
     static func write(_ a: PDFAnnotation, into d: inout PDFDictionary) {
         let subtype = PDFName(a.subtypeName)
@@ -66,13 +66,7 @@ enum StoreKeys {
         let origin = a.bounds.origin
         switch subtype {
         case "Highlight", "Underline", "Squiggly", "StrikeOut":
-            // Page coordinates, four points per line in the order readers use (upper left,
-            // upper right, lower left, lower right; 12.5.6.10). PDFKit's are relative to
-            // the bounds' origin.
-            d["QuadPoints"] = .numbers((a.quadrilateralPoints ?? []).flatMap { value -> [Double] in
-                let p = value.pdfPoint
-                return [Double(p.x + origin.x), Double(p.y + origin.y)]
-            })
+            d["QuadPoints"] = quadPoints(of: a)
         case "Square", "Circle":
             if let fill = a.fillColor {
                 d["IC"] = components(fill)
@@ -90,15 +84,13 @@ enum StoreKeys {
         case "Ink":
             d["L"] = nil
             d["LE"] = nil
-            d["InkList"] = .array((a.paths ?? []).map { path in
-                .numbers(points(of: path).flatMap { [Double($0.x + origin.x), Double($0.y + origin.y)] })
-            })
+            d["InkList"] = inkList(of: a)
         case "Text":
             d["Name"] = .name(PDFName(iconName(a.iconType)))
         case "FreeText":
             // Its font and text colour (12.5.6.6, 12.7.4.3), its alignment, and its turn.
             d["DA"] = FileBridge.defaultAppearance(of: a).map { .string(PDFString(bytes: Array($0.utf8))) }
-            d["Q"] = .integer(a.alignment == .center ? 1 : a.alignment == .right ? 2 : 0)
+            d["Q"] = quadding(of: a)
             d["Rotate"] = a.textBoxTurns == 0 ? nil : .integer(a.textBoxTurns * 90)
         case "Stamp":
             if let name = a.stampName, !name.isEmpty { d["Name"] = .name(PDFName(bare(name))) }
@@ -113,64 +105,109 @@ enum StoreKeys {
         }
     }
 
-    /// What an edit of a stand-in makes of the file's dictionary `file`: `edited` (`write`
-    /// of the stand-in) where that differs from `unedited` (`write` of the stand-in as it
-    /// was), and the file's own values elsewhere. PDFKit's properties can't say all that a
-    /// file can (a CMYK colour, a line's /Slash end, an icon of another app's), and what the
-    /// edit didn't touch must stay as it was.
-    static func merging(_ edited: PDFDictionary, unedited: PDFDictionary, into file: PDFDictionary) -> PDFDictionary {
-        var out = edited
-        func changed(_ keys: PDFName...) -> Bool { keys.contains { edited[$0] != unedited[$0] } }
-        if !changed("Subtype") {
-            // (The app's own keys are always as it writes them now.)
-            for key in Set(file.keys + edited.keys) where !isAppKey(key.string) && !changed(key) { out[key] = file[key] }
-            // Keys that say one thing together.
-            if changed("PostillaOpacity", "PostillaFillOpacity") { out["CA"] = edited["CA"] }
-            if changed("BS", "PostillaNoOutline") {
-                out["BS"] = edited["BS"]
-                out["Border"] = edited["Border"]
-            }
-            // Moved, not resized: by as much (a note's icon is shown in a size of its own).
-            if let from = unedited["Rect"]?.rectValue, let to = edited["Rect"]?.rectValue, let rect = file["Rect"]?.rectValue,
-               changed("Rect"), abs(from.width - to.width) < 0.01, abs(from.height - to.height) < 0.01 {
-                out["Rect"] = .rect(rect.offsetBy(dx: to.minX - from.minX, dy: to.minY - from.minY))
-                Annotation.moveCallout(in: &out, from: rect)
-            }
-            // One end of a line changed: the other as it was.
-            if changed("LE"), let ends = file["LE"]?.arrayValue, ends.count == 2 {
-                let none: [PDFObject] = [.name("None"), .name("None")]
-                let was = unedited["LE"]?.arrayValue ?? none
-                var now = edited["LE"]?.arrayValue ?? none
-                for i in 0..<2 where now[i] == was[i] { now[i] = ends[i] }
-                out["LE"] = now == none ? nil : .array(now)
-            }
-        }
-        // Rich text is the old text, in its old font (12.5.6.2, 12.5.6.6).
-        if changed("Subtype", "Contents", "DA") {
-            out["RC"] = nil
-            out["DS"] = nil
-        }
-        return out
+    // MARK: Parts of an annotation, for an edit
+
+    static func quadPoints(of a: PDFAnnotation) -> PDFObject {
+        // Page coordinates, four points per line in the order readers use (upper left,
+        // upper right, lower left, lower right; 12.5.6.10). PDFKit's are relative to
+        // the bounds' origin.
+        let origin = a.bounds.origin
+        return .numbers((a.quadrilateralPoints ?? []).flatMap { value -> [Double] in
+            let p = value.pdfPoint
+            return [Double(p.x + origin.x), Double(p.y + origin.y)]
+        })
     }
 
-    /// Whether an edit leaves an annotation looking as it did, but for its place: its
-    /// drawing is kept then, another app's included (a reader fits it to its /Rect, 12.5.5).
-    static func keepsDrawing(_ edited: PDFDictionary, unedited: PDFDictionary) -> Bool {
-        var same: Set<PDFName> = ["Rect", "L", "InkList", "QuadPoints", "NM", "IT", "RT", "IRT"]
-        if edited.name("Subtype") != "FreeText" { same.insert("Contents") }
-        guard Set(edited.keys + unedited.keys).allSatisfy({ same.contains($0) || edited[$0] == unedited[$0] }) else { return false }
-        guard let from = unedited["Rect"]?.rectValue, let to = edited["Rect"]?.rectValue,
-              abs(from.width - to.width) < 0.01, abs(from.height - to.height) < 0.01 else { return false }
-        let move = [Double(to.minX - from.minX), Double(to.minY - from.minY)]
-        func moved(_ a: PDFObject?, _ b: PDFObject?) -> Bool {
-            let old = a?.arrayValue ?? [], new = b?.arrayValue ?? []
-            guard old.count == new.count else { return false }
-            return zip(old, new).enumerated().allSatisfy { i, pair in
-                if let x = pair.0.numberValue, let y = pair.1.numberValue { return abs(y - x - move[i % 2]) < 0.02 }
-                return moved(pair.0, pair.1)
+    static func quadding(of a: PDFAnnotation) -> PDFObject {
+        .integer(a.alignment == .center ? 1 : a.alignment == .right ? 2 : 0)
+    }
+
+    /// The width and dashes (12.5.4); a style of another app's (bevelled, say) is kept.
+    static func writeBorder(of a: PDFAnnotation, into d: inout PDFDictionary) {
+        var bs = d["BS"]?.dictionaryValue ?? ["Type": .name("Border"), "S": .name("S")]
+        bs["W"] = .number(Double(a.lineWidth))
+        if let border = a.border, border.style == .dashed, border.lineWidth > 0,
+           let pattern = border.dashPattern as? [NSNumber], !pattern.isEmpty {
+            bs["S"] = .name("D")
+            bs["D"] = .numbers(pattern.map(\.doubleValue))
+        } else if bs.name("S") == "D" || bs["S"] == nil {
+            bs["S"] = .name("S")
+            bs["D"] = nil
+        }
+        d["BS"] = .dictionary(bs)
+        d["Border"] = nil
+    }
+
+    /// A Line's shape: a Line annotation when straight, Ink when curved. An end that had
+    /// no arrow and gets none, or keeps its arrow, stays as the file has it (a /Slash, say).
+    static func writeLine(_ a: PDFAnnotation, arrowsBefore had: LineArrows, into d: inout PDFDictionary) {
+        let wasLine = d.name("Subtype") == "Line"
+        d["Rect"] = .rect(a.bounds)
+        let origin = a.bounds.origin
+        if a.subtypeName == "Line" {
+            d["Subtype"] = .name("Line")
+            d["InkList"] = nil
+            d["L"] = .numbers([a.startPoint.x + origin.x, a.startPoint.y + origin.y,
+                               a.endPoint.x + origin.x, a.endPoint.y + origin.y].map(Double.init))
+            let none = PDFObject.name("None")
+            let file = wasLine ? d["LE"]?.arrayValue ?? [] : []
+            var ends = file.count == 2 ? file : [none, none]
+            let has = a.lineArrows
+            let was = wasLine ? had : .none
+            if has.atStart != was.atStart { ends[0] = has.atStart ? .name("OpenArrow") : none }
+            if has.atEnd != was.atEnd { ends[1] = has.atEnd ? .name("OpenArrow") : none }
+            d["LE"] = ends == [none, none] ? nil : .array(ends)
+        } else {
+            d["Subtype"] = .name("Ink")
+            // What only a Line annotation has (12.5.6.7).
+            if wasLine { for key in ["L", "LE", "LL", "LLE", "LLO", "Cap", "CP", "CO", "Measure", "IT"] as [PDFName] { d[key] = nil } }
+            d["InkList"] = inkList(of: a)
+        }
+        for key: PDFAnnotationKey in [.splinePoints, .splineClosed, .postillaLineEndings] { copyAppKey(key, of: a, into: &d) }
+    }
+
+    private static func inkList(of a: PDFAnnotation) -> PDFObject {
+        let origin = a.bounds.origin
+        return .array((a.paths ?? []).map { path in
+            .numbers(points(of: path).flatMap { [Double($0.x + origin.x), Double($0.y + origin.y)] })
+        })
+    }
+
+    /// One of the app's keys, as `a` has it (or not).
+    static func copyAppKey(_ key: PDFAnnotationKey, of a: PDFAnnotation, into d: inout PDFDictionary) {
+        let name = bare(key.rawValue)
+        d[PDFName("NoteIt" + name.dropFirst("Postilla".count))] = nil
+        d[PDFName(name)] = a.storedValue(key).flatMap { pdfObject($0, names: name == "PostillaLineEndings") }
+    }
+
+    static func setContents(_ text: String?, in d: inout PDFDictionary) {
+        d["Contents"] = text.flatMap { $0.isEmpty ? nil : PDFObject.text($0) }
+        dropRichText(in: &d)
+    }
+
+    /// Rich text is the old text, in its old font (12.5.6.2, 12.5.6.6).
+    static func dropRichText(in d: inout PDFDictionary) {
+        d["RC"] = nil
+        d["DS"] = nil
+    }
+
+    /// A default appearance (12.7.4.3) with another text colour, its font as it was.
+    static func defaultAppearance(_ da: String, color: PlatformColor) -> String {
+        var kept: [Substring] = []
+        for token in da.split(whereSeparator: \.isWhitespace) {
+            if let operands = ["g": 1, "rg": 3, "k": 4][String(token)] {
+                kept.removeLast(min(operands, kept.count))
+            } else {
+                kept.append(token)
             }
         }
-        return (["L", "InkList", "QuadPoints"] as [PDFName]).allSatisfy { moved(unedited[$0], edited[$0]) }
+        let rgb = components(color).arrayValue?.compactMap(\.numberValue) ?? [0, 0, 0]
+        return kept.joined(separator: " ") + " " + rgb.map { String(format: "%g", $0) }.joined(separator: " ") + " rg"
+    }
+
+    /// The opacity that applies: the app's own, or the file's (/CA).
+    private static func opacity(_ key: String, of d: PDFDictionary) -> Double {
+        d.number(PDFName("Postilla" + key)) ?? d.number(PDFName("NoteIt" + key)) ?? d.number("CA") ?? 1
     }
 
     /// The annotation's normal drawing, the one for its state if it has several.
@@ -231,8 +268,8 @@ enum StoreKeys {
         }
         switch annotation.subtype {
         case "Square", "Circle":
-            return try Appearance.drawShape(annotation, lineOpacity: d.number("PostillaOpacity") ?? annotation.opacity ?? 1,
-                                            fillOpacity: d.number("PostillaFillOpacity") ?? annotation.opacity ?? 1, in: document)
+            return try Appearance.drawShape(annotation, lineOpacity: opacity("Opacity", of: d),
+                                            fillOpacity: opacity("FillOpacity", of: d), in: document)
         case "Text":
             // Postilla's post-it, as it shows notes (upright in the annotation's own space).
             return try imported(StoreAnnotation.picture(of: shown.bounds) {
@@ -354,7 +391,7 @@ enum StoreKeys {
     }
 
     /// sRGB components of a colour, opaque.
-    private static func components(_ color: PlatformColor) -> PDFObject {
+    static func components(_ color: PlatformColor) -> PDFObject {
         let space = CGColorSpace(name: CGColorSpace.sRGB)!
         let c = color.cgColor.converted(to: space, intent: .defaultIntent, options: nil)?.components ?? [0, 0, 0, 1]
         let rgb = c.count >= 3 ? Array(c.prefix(3)) : [c[0], c[0], c[0]]
@@ -370,33 +407,51 @@ extension EditorState {
         return store.owns(type: annotation.type)
     }
 
-    /// Makes what Postilla's editing code did to a stand-in's properties a change to the
-    /// file, with an undo step. Nothing changed: nothing recorded.
-    func commitStore(_ standIn: StoreAnnotation, actionName: String) {
+    /// Makes `edits` to the annotation a stand-in shows, in the file, with an undo step.
+    /// Nothing changed: nothing recorded, and the stand-in shows what the file has.
+    func commitStore(_ standIn: StoreAnnotation, _ edits: [AnnotationEdit], actionName: String) {
         guard let store, let page = standIn.page, let pageID = store.pageID(of: page) else { return }
         do {
             let change = try store.edit { doc in
-                let filePage = Palimpsest.Page(document: doc, id: pageID)
                 let file = doc.object(standIn.objectID).dictionaryValue.map(doc.directValues) ?? [:]
-                var unedited = file, edited = file
-                StoreKeys.write(store.unedited(standIn, dictionary: file), into: &unedited)
-                StoreKeys.write(standIn, into: &edited)
-                if let caret = Self.replacedBy(standIn, on: page) { edited["IRT"] = .reference(caret) }
-                guard edited != unedited else { return }
-                var annotation = Annotation(id: standIn.objectID, dictionary: StoreKeys.merging(edited, unedited: unedited, into: file))
+                var d = file, keepsDrawing = StoreKeys.drawing(of: file, in: doc) != nil
+                for edit in Self.asDrawn(standIn, on: page, in: store, file: file) + edits {
+                    let kept = edit.write(into: &d, now: store.unedited(standIn, dictionary: d))
+                    keepsDrawing = keepsDrawing && kept
+                }
+                guard d != file else { return }
+                var annotation = Annotation(id: standIn.objectID, dictionary: d)
                 annotation.setModified()
-                if StoreKeys.drawing(of: file, in: doc) == nil || !StoreKeys.keepsDrawing(edited, unedited: unedited) {
-                    annotation.setAppearance(normal: try StoreKeys.draw(annotation, as: standIn, in: doc))
+                if !keepsDrawing {
+                    let shown = store.unedited(standIn, dictionary: d)
+                    // Its opacity in the file, which Postilla doesn't show otherwise.
+                    if !shown.isTextBox, shown.opacity >= 0.999, let ca = d.number("CA") {
+                        shown.color = shown.color.withAlphaComponent(CGFloat(min(max(ca, 0), 1)))
+                    }
+                    annotation.setAppearance(normal: try StoreKeys.draw(annotation, as: shown, in: doc))
                     annotation.dictionary["AS"] = nil // one drawing, not one by state
                 }
-                try filePage.setAnnotation(annotation)
+                try Palimpsest.Page(document: doc, id: pageID).setAnnotation(annotation)
             }
-            guard !change.isEmpty else { return }
+            guard !change.isEmpty else { return store.revert(standIn) }
             registerStoreUndo(change, actionName: actionName, undone: false)
         } catch {
-            FileBridge.log.error("An area edit couldn't be made: \(error.localizedDescription, privacy: .public)")
+            FileBridge.log.error("An edit couldn't be made: \(error.localizedDescription, privacy: .public)")
             store.revert(standIn)
         }
+    }
+
+    /// Another app's caret takes the size, place and colour it's shown with, so the
+    /// drawing saved for it is the one on screen.
+    private static func asDrawn(_ standIn: StoreAnnotation, on page: PDFPage, in store: EditableFile,
+                                file: PDFDictionary) -> [AnnotationEdit] {
+        guard standIn.isCaret else { return [] }
+        let saved = store.unedited(standIn, dictionary: file)
+        var edits: [AnnotationEdit] = []
+        let shown = AnnotationFactory.displayBounds(of: saved, on: page)
+        if shown != saved.bounds { edits.append(.bounds(shown)) }
+        if !PDFAnnotation.sameColor(standIn.caretColor, saved.color) { edits.append(.color(standIn.caretColor)) }
+        return edits
     }
 
     /// Adds areas to the file; returns their stand-ins.
@@ -465,18 +520,77 @@ extension EditorState {
         }
     }
 
-    private func registerStoreUndo(_ change: Document.Change, actionName: String, undone: Bool) {
+    // MARK: Pages and fields
+
+    /// Makes a change to the pages in the file, PDFKit's pages following, with an undo
+    /// step. False (nothing changed) without a store, or when it doesn't have all the pages
+    /// (one PDFKit inserted isn't the store's until a save): the change is PDFKit's then.
+    func changePagesInStore(_ pages: [PDFPage], actionName: String, _ body: (Document) throws -> Void) -> Bool {
+        guard let store, storeHasAllPages else { return false }
+        do {
+            let change = try store.edit(body)
+            guard !change.isEmpty else { return true }
+            registerStoreUndo(change, actionName: actionName, undone: false, pages: true)
+            return true
+        } catch {
+            FileBridge.log.error("Pages are changed by PDFKit: \(error.localizedDescription, privacy: .public)")
+            return false
+        }
+    }
+
+    /// Inserts pages into the file, as `changePagesInStore` does, turned as given.
+    func insertInStore(_ pages: [(page: PDFPage, source: PageSource, index: Int)], at index: Int, turned: Int = 0,
+                       actionName: String) -> Bool {
+        guard let store, storeHasAllPages else { return false }
+        do {
+            let change = try store.insertPages(pages, at: index) { document, ids in
+                guard turned != 0 else { return }
+                for offset in ids.indices { try document.setRotation(turned, ofPage: index + offset) }
+            }
+            registerStoreUndo(change, actionName: actionName, undone: false, pages: true)
+            return true
+        } catch {
+            FileBridge.log.error("Pages are inserted by PDFKit: \(error.localizedDescription, privacy: .public)")
+            return false
+        }
+    }
+
+    private var storeHasAllPages: Bool {
+        guard let store else { return false }
+        return (0..<document.pageCount).allSatisfy { document.page(at: $0).flatMap(store.pageID(of:)) != nil }
+    }
+
+    /// Changes a field in the file, with an undo step; false when it can't be there.
+    func fillInStore(actionName: String, _ body: (EditableFile) throws -> Document.Change) -> Bool {
+        guard let store else { return false }
+        do {
+            let change = try body(store)
+            if !change.isEmpty { registerStoreUndo(change, actionName: actionName, undone: false) }
+            fieldRevision += 1
+            return true
+        } catch {
+            FileBridge.log.notice("A field is filled by PDFKit: \(error.localizedDescription, privacy: .public)")
+            return false
+        }
+    }
+
+    private func registerStoreUndo(_ change: Document.Change, actionName: String, undone: Bool, pages: Bool = false) {
         undoManager?.registerUndo(withTarget: self) { target in
             guard let store = target.store else { return }
             if undone { store.redo(change) } else { store.undo(change) }
-            target.registerStoreUndo(change, actionName: actionName, undone: !undone)
+            target.registerStoreUndo(change, actionName: actionName, undone: !undone, pages: pages)
         }
         undoManager?.setActionName(actionName)
+        fieldRevision += 1
         storeDidChange()
+        if pages { pagesDidChange() }
     }
 
     private func storeDidChange() {
-        if let selected = selectedAnnotation as? StoreAnnotation, selected.page == nil { selectedAnnotation = nil }
+        if let selected = selectedAnnotation {
+            let page = selected.page
+            if page == nil || page?.document !== document { selectedAnnotation = nil }
+        }
         didChangeAnnotations()
     }
 }

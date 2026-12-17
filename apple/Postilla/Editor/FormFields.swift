@@ -183,11 +183,12 @@ extension EditorState {
         guard widget.isFillableField else { return }
         let siblings = widget.fieldName.map { document.widgets(named: $0) } ?? [widget]
         if widget.isRadioButton {
+            // A radio button that's on stays on (as in other apps).
+            guard !widget.isButtonOn else { return }
+            if fillInStore(actionName: "Choose Option", { try $0.press(widget, on: true) }) { return }
             // Read the state names before any change: PDFKit may forget them on the way.
             let names = siblings.map(\.onStateName)
             let chosen = widget.onStateName
-            // A radio button that's on stays on (as in other apps).
-            guard !widget.isButtonOn else { return }
             // Buttons sharing a state name go on together, except under the stand-in name
             // "Yes", which says nothing about which is which.
             let states = zip(siblings, names).map { ($0, $1, $0 === widget || ($1 == chosen && $1 != "Yes")) }
@@ -201,6 +202,7 @@ extension EditorState {
         } else {
             let name = widget.onStateName
             let turnOn = !widget.isButtonOn
+            if fillInStore(actionName: turnOn ? "Tick Box" : "Untick Box", { try $0.press(widget, on: turnOn) }) { return }
             let together = siblings.filter { $0.onStateName == name }
             changeFields(together, actionName: turnOn ? "Tick Box" : "Untick Box") {
                 for box in together { box.setButton(on: turnOn, stateName: name) }
@@ -211,7 +213,9 @@ extension EditorState {
     /// Sets a text or choice field's value (all its widgets show it).
     func setFieldValue(_ value: String, of widget: PDFAnnotation) {
         guard widget.isFillableField, (widget.widgetStringValue ?? "") != value else { return }
-        changeFields([widget], actionName: widget.isChoiceField ? "Choose Option" : "Fill Field") {
+        let actionName = widget.isChoiceField ? "Choose Option" : "Fill Field"
+        if fillInStore(actionName: actionName, { try $0.fill(widget, with: value) }) { return }
+        changeFields([widget], actionName: actionName) {
             widget.widgetStringValue = value
         }
     }

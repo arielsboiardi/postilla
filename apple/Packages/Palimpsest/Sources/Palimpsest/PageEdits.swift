@@ -34,10 +34,13 @@ extension Document {
             throw PalimpsestError.noSuchPage(indexes.first { !ids.indices.contains($0) } ?? -1)
         }
         let removed = indexes.map { ids[$0] }
-        try rebuildPageTree(ids.enumerated().filter { !indexes.contains($0.offset) }.map(\.element))
+        let kept = ids.enumerated().filter { !indexes.contains($0.offset) }.map(\.element)
+        // (A file may list one annotation on several pages.)
+        let shared = Set(kept.flatMap { (try? Page(document: self, id: $0).annotationIDs) ?? [] }.map(\.number))
+        try rebuildPageTree(kept)
         for pageID in removed {
             let page = Page(document: self, id: pageID)
-            for annotation in (try? page.annotationIDs) ?? [] {
+            for annotation in (try? page.annotationIDs) ?? [] where !shared.contains(annotation.number) {
                 if object(annotation).dictionaryValue?.name("Subtype") == "Widget" {
                     try detachFromFieldTree(annotation)
                 }
@@ -131,8 +134,9 @@ extension Document {
         for copy in copies {
             for annotationID in try Page(document: self, id: copy).annotationIDs {
                 guard var a = object(annotationID).dictionaryValue else { continue }
-                var changedAnnotation = a["StructParent"] != nil
+                var changedAnnotation = a["StructParent"] != nil || a.reference("P") != copy
                 a["StructParent"] = nil
+                a["P"] = .reference(copy)
                 if a.name("Subtype") == "Link" {
                     let (fixed, dropped) = fixLink(a, source: source, importer: importer)
                     if dropped { droppedLinks.append(annotationID) }

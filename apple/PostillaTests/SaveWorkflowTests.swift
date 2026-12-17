@@ -102,6 +102,7 @@ final class SaveWorkflowTests: XCTestCase {
             try SaveIntegrityTests.write(saved.data, as: "\(label).pdf")
             XCTAssertTrue(saved.incremental, "\(label): \(saved.whyWhole ?? "")", file: file, line: line)
             XCTAssertEqual(bridge.unrecordedChanges, [], "\(label): changes no edit recorded", file: file, line: line)
+            XCTAssertNil(bridge.savedThroughCopy, "\(label): saved from the store alone", file: file, line: line)
             // Checked whether or not the bridge checks its saves.
             let problems = SaveAudit.problems(saved: saved.data, previous: last)
             XCTAssertEqual(problems, [], "\(label): what a save shouldn't do", file: file, line: line)
@@ -236,7 +237,7 @@ final class SaveWorkflowTests: XCTestCase {
         session.step { editor.addInk(points: squiggle, on: page) }
         session.step { editor.addLine(through: [at(0.5, 0.1), at(0.6, 0.2), at(0.7, 0.12)], on: page) }
         let line = try XCTUnwrap(editor.selectedAnnotation)
-        session.step { editor.edit(line, actionName: "Arrows") { AnnotationFactory.setSpline(line.splinePoints!, arrows: .end, of: $0) } }
+        session.step { editor.edit(line, actionName: "Arrows", .line(line.splinePoints!, arrows: .end)) }
         session.step { editor.addLine(through: [at(0.75, 0.1), at(0.9, 0.2)], on: page) }
         session.step { editor.addArea(CGRect(origin: at(0.6, 0.6), size: CGSize(width: 60, height: 40)), on: page) }
         session.step {
@@ -248,19 +249,19 @@ final class SaveWorkflowTests: XCTestCase {
 
         // Again: each kind edited, the text retyped, some deleted.
         let ink = try XCTUnwrap(page.annotations.last { $0.type == "Ink" && !$0.isSpline })
-        session.step { editor.edit(ink, actionName: "Colour") { $0.setColor(.systemBlue) } }
-        session.step { editor.edit(ink, actionName: "Width") { $0.changeLineWidth(4) } }
+        session.step { editor.edit(ink, actionName: "Colour", .color(.systemBlue)) }
+        session.step { editor.edit(ink, actionName: "Width", .width(4)) }
         session.step {
             editor.beginTextEditing(textBox)
             editor.textEditorChanged("A text box, typed again")
             editor.endTextEditing()
         }
         let area = try XCTUnwrap(page.annotations.last { $0.type == "Square" })
-        session.step { editor.edit(area, actionName: "Colour") { $0.setColor(.systemRed) } }
+        session.step { editor.edit(area, actionName: "Colour", .color(.systemRed)) }
         let note = try XCTUnwrap(page.annotations.last { $0.type == "Text" })
         session.step { editor.delete(note) }
         let highlight = try XCTUnwrap(page.annotations.first { $0.type == "Highlight" })
-        session.step { editor.edit(highlight, actionName: "Colour") { $0.setColor(.systemGreen) } }
+        session.step { editor.edit(highlight, actionName: "Colour", .color(.systemGreen)) }
         try session.save("edited again")
 
         // Undone across the saves: the highlight's colour, the note's deletion, the
@@ -408,7 +409,7 @@ final class RandomEditsTests: XCTestCase {
                 guard let a = editable() else { continue }
                 let colour = colours[Int.random(in: 0..<colours.count, using: &random)]
                 log.append("colour of a \(a.type ?? "?")")
-                session.step { editor.edit(a, actionName: "Colour") { $0.setColor(colour) } }
+                session.step { editor.edit(a, actionName: "Colour", .color(colour)) }
             case 56..<62:
                 guard let a = editable(), a.isTextBox else { continue }
                 log.append("text box typed again")

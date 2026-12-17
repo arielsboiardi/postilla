@@ -325,6 +325,24 @@ extension Document {
 }
 
 extension Annotation {
+    /// Moves an annotation: its /Rect, and every other of its keys that places it on the
+    /// page (12.5.6: the points of lines, ink, polygons, text markup and callouts).
+    public static func move(_ d: inout PDFDictionary, dx: Double, dy: Double) {
+        guard dx != 0 || dy != 0 else { return }
+        func moved(_ value: PDFObject) -> PDFObject {
+            guard let items = value.arrayValue else { return value }
+            var isY = false
+            return .array(items.map { item in
+                guard let n = item.numberValue else { return moved(item) }
+                defer { isY.toggle() }
+                return .number(n + (isY ? dy : dx))
+            })
+        }
+        for key in ["Rect", "L", "InkList", "QuadPoints", "Vertices", "Path", "CL"] as [PDFName] {
+            if let value = d[key] { d[key] = moved(value) }
+        }
+    }
+
     /// A text box's callout line (/CL, 12.5.6.6) is in page coordinates: moves it as the
     /// box moved from `old` to its present /Rect, when it did without changing size.
     public static func moveCallout(in d: inout PDFDictionary, from old: CGRect?) {
@@ -380,7 +398,8 @@ extension Page {
         try setAnnotation(id, to: annotation.dictionary)
     }
 
-    /// Takes an annotation off the page and frees its object. Widgets can't be removed:
+    /// Takes an annotation off the page and frees its object, unless another page lists it
+    /// too. Widgets can't be removed:
     /// forms are fill-only.
     public func removeAnnotation(_ id: ObjectID, options: RemoveOptions = .withPopup) throws {
         let ids = try annotationIDs
@@ -404,6 +423,10 @@ extension Page {
             }
         }
         try setAnnotationIDs(ids.filter { !removing.contains($0.number) })
+        for page in try document.pages where page.id.number != self.id.number {
+            guard let listed = try? page.annotationIDs else { continue }
+            removing.subtract(listed.map(\.number))
+        }
         document.unlinkReplies(ids.filter { !removing.contains($0.number) }, to: removing)
         for number in removing { document.free(document.reference(to: number)) }
     }

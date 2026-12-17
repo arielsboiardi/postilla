@@ -134,6 +134,7 @@ final class OpenDocument: ObservableObject, Identifiable {
             guard let self, let bridge = self.bridge else { throw CocoaError(.fileWriteUnknown) }
             return try bridge.pdfData(ofPages: indices, of: self.editor.document)
         }
+        editor.noteInserted = { [weak self] page, source, index in self?.bridge?.noteInserted(page, from: source, index: index) }
         do {
             bridge = try storeBridge ?? FileBridge(data: data, document: pdf, options: .postilla)
         } catch {

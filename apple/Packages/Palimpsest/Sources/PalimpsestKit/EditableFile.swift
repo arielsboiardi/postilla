@@ -13,8 +13,10 @@ import PDFKit
 /// a change to the file's objects (`edit`), undone by putting the objects back (`undo`),
 /// and PDFKit shows them through stand-ins (`StoreAnnotation`) that draw the file's own
 /// appearance streams with Core Graphics. Saving writes the changed objects after the
-/// file's bytes; PDFKit's writer isn't used. Other annotations, and the pages, are
-/// PDFKit's as before.
+/// file's bytes; PDFKit's writer isn't used. So are changes to the pages (turned, removed,
+/// put in order, inserted from other files: `insertPages`) and to the values of form
+/// fields (`fill`): the file changes first, and PDFKit's document is made to show it.
+/// Other annotations (links, widgets) are shown by PDFKit's own.
 public final class EditableFile {
     /// The file and the changes made since it was opened or saved.
     public private(set) var document: Document
@@ -31,7 +33,9 @@ public final class EditableFile {
     /// the types PDFKit draws. Used for annotations without an appearance of their own.
     private let drawsItself: ((PDFAnnotation, CGContext) -> Bool)?
 
-    private var standIns: [Int: StoreAnnotation] = [:]
+    /// By object number: one for each time a page lists the annotation (a file may list one
+    /// annotation on several pages).
+    private var standIns: [Int: [StoreAnnotation]] = [:]
     /// Annotations of the owned types that PDFKit holds (made through PDFKit on a page the
     /// file didn't have yet, then saved): PDFKit's, as other types are.
     private var foreign: Set<Int> = []
@@ -39,6 +43,20 @@ public final class EditableFile {
     /// removes or inserts PDFKit's pages (an inserted page is no page of the file's until
     /// a save).
     private var pageIDs: [ObjectIdentifier: (page: PDFPage, id: ObjectID)] = [:]
+    /// PDFKit's page for each page of the file there has been, by object number: one taken
+    /// out is kept, to be shown again when that's undone.
+    private var pdfPages: [Int: PDFPage] = [:]
+    /// The file's pages now, in order.
+    private var order: [Int] = []
+    private var listedPages: Set<Int> = []
+    /// PDFKit's own annotations (links, widgets) and the file's.
+    private var paired: [ObjectIdentifier: (annotation: PDFAnnotation, id: ObjectID)] = [:]
+    private var widgets: [Int: [PDFAnnotation]] = [:]
+    /// How many of those each page has.
+    private var pairedCounts: [ObjectIdentifier: Int] = [:]
+    /// PDFKit's annotations as the store made them show the file (the fields it filled, those of
+    /// pages it inserted), since the last save: what they hold then is no edit of the app's.
+    private var shownAs: [ObjectIdentifier: (version: Int, fingerprint: [String: String])] = [:]
 
     public init(data: Data, ownedTypes: Set<PDFName> = ["Square", "Circle"],
                 drawsItself: ((PDFAnnotation, CGContext) -> Bool)? = nil,
@@ -53,33 +71,87 @@ public final class EditableFile {
         self.pdf = pdf
         self.ownedTypes = ownedTypes
         try pairPages()
-        for index in 0..<pdf.pageCount {
-            guard let pdfPage = pdf.page(at: index) else { continue }
-            // PDFKit lists a page's annotations in /Annots order.
-            let owned = try ownedIDs(on: document.page(at: index))
-            let theirs = pdfPage.annotations.filter { $0.type.map { ownedTypes.contains(PDFName($0)) } ?? false }
-            guard theirs.count == owned.count else {
-                throw PalimpsestError.refused("PDFKit reads \(theirs.count) owned annotations on page \(index + 1), the file has \(owned.count)")
-            }
-            guard !theirs.isEmpty else { continue }
-            // Each stand-in where its annotation was: PDFKit lists and draws annotations in
-            // /Annots order, and a save writes them as PDFKit lists them. PDFKit only adds
-            // at the end, so the annotations from the first owned one on are added again.
-            let listed = pdfPage.annotations
-            let first = listed.firstIndex { $0 === theirs[0] } ?? listed.endIndex
-            var made = zip(theirs, owned).reduce(into: [ObjectIdentifier: StoreAnnotation]()) { made, pair in
-                made[ObjectIdentifier(pair.0)] = makeStandIn(for: pair.1)
-            }
-            // The popups PDFKit keeps for them (its own, or the file's) go with them: a
-            // stand-in has none, and the file's stay in the file as they are.
-            let replaced = Set(theirs.map(ObjectIdentifier.init))
-            let popups = Set(listed.compactMap { a in a.popup.flatMap { replaced.contains(ObjectIdentifier(a)) ? ObjectIdentifier($0) : nil } })
-            for annotation in listed[first...] { pdfPage.removeAnnotation(annotation) }
-            for popup in listed[..<first] where popups.contains(ObjectIdentifier(popup)) { pdfPage.removeAnnotation(popup) }
-            for annotation in listed[first...] where !popups.contains(ObjectIdentifier(annotation)) {
-                Self.place(made.removeValue(forKey: ObjectIdentifier(annotation)) ?? annotation, on: pdfPage)
+        for (index, number) in order.enumerated() {
+            guard let pdfPage = pdfPages[number] else { continue }
+            try adopt(pdfPage, as: document.page(at: index), number: index + 1)
+        }
+    }
+
+    /// Puts stand-ins in place of the page's annotations of the owned types, and pairs
+    /// PDFKit's other ones with the file's. `number`: for messages.
+    private func adopt(_ pdfPage: PDFPage, as page: Page, number: Int) throws {
+        // PDFKit lists a page's annotations in /Annots order.
+        let owned = try ownedIDs(on: page)
+        let theirs = pdfPage.annotations.filter { $0.type.map { ownedTypes.contains(PDFName($0)) } ?? false }
+        guard theirs.count == owned.count else {
+            throw PalimpsestError.refused("PDFKit reads \(theirs.count) owned annotations on page \(number), the file has \(owned.count)")
+        }
+        for (annotation, id) in zip(theirs, owned) {
+            let d = document.object(id).dictionaryValue ?? [:]
+            let subtype = document.value("Subtype", in: d)?.nameValue?.string
+            let rect = document.value("Rect", in: d)?.rectValue?.standardized
+            guard annotation.type == subtype, rect.map({ FileBridge.sameplace(annotation, $0) }) ?? true else {
+                throw PalimpsestError.refused("PDFKit reads another annotation than object \(id.number) on page \(number)")
             }
         }
+        guard !theirs.isEmpty else { return try pair(pdfPage, with: page) }
+        // Each stand-in where its annotation was: PDFKit lists and draws annotations in
+        // /Annots order, and a save writes them as PDFKit lists them. PDFKit only adds
+        // at the end, so the annotations from the first owned one on are added again.
+        let listed = pdfPage.annotations
+        let first = listed.firstIndex { $0 === theirs[0] } ?? listed.endIndex
+        var made = zip(theirs, owned).reduce(into: [ObjectIdentifier: StoreAnnotation]()) { made, pair in
+            made[ObjectIdentifier(pair.0)] = makeStandIn(for: pair.1)
+        }
+        // The popups PDFKit keeps for them (its own, or the file's) go with them: a
+        // stand-in has none, and the file's stay in the file as they are.
+        let replaced = Set(theirs.map(ObjectIdentifier.init))
+        let popups = Set(listed.compactMap { a in a.popup.flatMap { replaced.contains(ObjectIdentifier(a)) ? ObjectIdentifier($0) : nil } })
+        for annotation in listed[first...] { pdfPage.removeAnnotation(annotation) }
+        for popup in listed[..<first] where popups.contains(ObjectIdentifier(popup)) { pdfPage.removeAnnotation(popup) }
+        for annotation in listed[first...] where !popups.contains(ObjectIdentifier(annotation)) {
+            Self.place(made.removeValue(forKey: ObjectIdentifier(annotation)) ?? annotation, on: pdfPage)
+        }
+        try pair(pdfPage, with: page)
+    }
+
+    /// Pairs PDFKit's own annotations on a page with the file's, in order.
+    private func pair(_ pdfPage: PDFPage, with page: Page) throws {
+        let ids = try page.annotationIDs.filter { !isStandIn($0) }
+        let listed = pdfPage.annotations.filter { !($0 is StoreAnnotation) }
+        let types = ids.map { document.object($0).dictionaryValue.flatMap { document.value("Subtype", in: $0)?.nameValue?.string } }
+        guard let pairs = FileBridge.align(types, listed.map(\.type)) else {
+            throw PalimpsestError.refused("PDFKit lists other annotations than page \(page.id.number) has")
+        }
+        var count = 0
+        for case let (i?, k?) in pairs {
+            let annotation = listed[k]
+            count += 1
+            paired[ObjectIdentifier(annotation)] = (annotation, ids[i])
+            if annotation.type == "Widget", widgets[ids[i].number]?.contains(where: { $0 === annotation }) != true {
+                widgets[ids[i].number, default: []].append(annotation)
+            }
+        }
+        pairedCounts[ObjectIdentifier(pdfPage)] = count
+    }
+
+    /// The file's object for an annotation PDFKit shows: a stand-in's, or one of PDFKit's own.
+    public func objectID(of annotation: PDFAnnotation) -> ObjectID? {
+        if let standIn = annotation as? StoreAnnotation { return standIn.objectID }
+        return paired[ObjectIdentifier(annotation)].flatMap { $0.annotation === annotation ? $0.id : nil }
+    }
+
+    func pairedCount(on page: PDFPage) -> Int { pairedCounts[ObjectIdentifier(page)] ?? 0 }
+
+    /// How the store made one of PDFKit's annotations show the file, if it did since the
+    /// last save.
+    func shown(_ annotation: PDFAnnotation) -> (id: ObjectID, version: Int, fingerprint: [String: String])? {
+        guard let id = objectID(of: annotation), let shown = shownAs[ObjectIdentifier(annotation)] else { return nil }
+        return (id, shown.version, shown.fingerprint)
+    }
+
+    private func noteShown(_ annotation: PDFAnnotation) {
+        shownAs[ObjectIdentifier(annotation)] = (annotation.editVersion, FileBridge.fingerprint(annotation))
     }
 
     /// Adds an annotation to a page. PDFKit gives a text note added to a page a popup of
@@ -101,7 +173,7 @@ public final class EditableFile {
         let rect = dictionary["Rect"]?.rectValue?.standardized ?? .zero
         let standIn = StoreAnnotation(id: id, subtype: dictionary.name("Subtype") ?? "Square", rect: rect)
         show(dictionary, on: standIn)
-        standIns[id.number] = standIn
+        standIns[id.number, default: []].append(standIn)
         return standIn
     }
 
@@ -126,18 +198,18 @@ public final class EditableFile {
     @discardableResult
     public func edit(_ body: (Document) throws -> Void) throws -> Document.Change {
         let change = try document.recordingChange { try body(document) }
-        refresh(change)
+        show(change)
         return change
     }
 
     public func undo(_ change: Document.Change) {
         document.undo(change)
-        refresh(change)
+        show(change)
     }
 
     public func redo(_ change: Document.Change) {
         document.redo(change)
-        refresh(change)
+        show(change)
     }
 
     /// The file with the changes added as an incremental update (the file as it is if
@@ -153,12 +225,19 @@ public final class EditableFile {
     /// say): later changes build on it.
     public func didSave(_ data: Data) throws {
         document = try document.rebased(onto: data)
-        try pairPages()
+        shownAs = [:]
         foreign = []
-        for (_, pageID) in pageIDs.values {
-            for id in try ownedIDs(on: Page(document: document, id: pageID)) where standIns[id.number] == nil {
-                foreign.insert(id.number)
-            }
+        try pairPages()
+        for number in order {
+            guard let pdfPage = pdfPages[number] else { continue }
+            let page = Page(document: document, id: document.reference(to: number))
+            for id in try ownedIDs(on: page) where standIns[id.number] == nil { foreign.insert(id.number) }
+            // (What PDFKit's copy brought in is PDFKit's.)
+            try pair(pdfPage, with: page)
+        }
+        // The bridge knows those of the pages the file lists now; a page taken out may come back.
+        for (number, pdfPage) in pdfPages where !listedPages.contains(number) {
+            for annotation in pdfPage.annotations where !(annotation is StoreAnnotation) { noteShown(annotation) }
         }
     }
 
@@ -170,16 +249,212 @@ public final class EditableFile {
     private func pairPages() throws {
         let ids = try document.pageIDs
         guard ids.count == pdf.pageCount else { throw PalimpsestError.refused("PDFKit shows another number of pages") }
-        pageIDs = [:]
         for (index, id) in ids.enumerated() {
-            if let page = pdf.page(at: index) { pageIDs[ObjectIdentifier(page)] = (page, id) }
+            guard let page = pdf.page(at: index) else { continue }
+            pageIDs[ObjectIdentifier(page)] = (page, id)
+            pdfPages[id.number] = page
         }
+        setOrder(ids)
+    }
+
+    private func setOrder(_ ids: [ObjectID]) {
+        order = ids.map(\.number)
+        listedPages = Set(order)
+    }
+
+    // MARK: Pages
+
+    /// Inserts pages of other files before the page now at `index` (after the last one at
+    /// the page count), as their files have them, and shows them: `pages` are PDFKit's
+    /// copies of them, on no document yet, each with its file and its index there. Returns
+    /// the change, for undo. Throws, with nothing changed, when a page can't be taken.
+    public func insertPages(_ pages: [(page: PDFPage, source: PageSource, index: Int)], at index: Int,
+                            then body: (Document, [ObjectID]) throws -> Void = { _, _ in }) throws -> Document.Change {
+        var ids: [ObjectID] = []
+        var renamed: [(Range<Int>, [String: String])] = []
+        let change = try document.recordingChange {
+            var start = 0
+            while start < pages.count {
+                // Pages of one file together, so that links between them hold.
+                let end = pages[start...].firstIndex { $0.source !== pages[start].source } ?? pages.count
+                let result = try document.importPages(pages[start..<end].map(\.index), of: pages[start].source.document, at: index + start)
+                ids += result.pageIDs
+                renamed.append((start..<end, result.renamedFields))
+                start = end
+            }
+            try body(document, ids)
+        }
+        do {
+            for (item, id) in zip(pages, ids) {
+                pageIDs[ObjectIdentifier(item.page)] = (item.page, id)
+                pdfPages[id.number] = item.page
+                try adopt(item.page, as: Page(document: document, id: id), number: item.index + 1)
+            }
+        } catch {
+            for (item, id) in zip(pages, ids) {
+                pageIDs[ObjectIdentifier(item.page)] = nil
+                pdfPages[id.number] = nil
+            }
+            document.undo(change)
+            throw error
+        }
+        show(change)
+        for (range, names) in renamed {
+            for annotation in pages[range].flatMap(\.page.annotations) where !(annotation is StoreAnnotation) {
+                // A field with a name of its own in this document, for PDFKit too: it takes
+                // fields of one name for one field.
+                if annotation.type == "Widget", let name = annotation.fieldName, let new = names[name] {
+                    // (`fieldName` can't be set on a widget whose field is its parent.)
+                    annotation.setValue(new, forAnnotationKey: PDFAnnotationKey(rawValue: "/T"))
+                }
+            }
+        }
+        // (The values PDFKit held of fields that had one name.)
+        showFields(all: !renamed.allSatisfy(\.1.isEmpty), changed: change.objectNumbers)
+        for item in pages {
+            for annotation in item.page.annotations where !(annotation is StoreAnnotation) { noteShown(annotation) }
+        }
+        return change
+    }
+
+    /// Shows a change made to the file (or undone).
+    private func show(_ change: Document.Change) {
+        let numbers = change.objectNumbers
+        if let ids = try? document.pageIDs, ids.map(\.number) != order {
+            setOrder(ids)
+            showOrder()
+        }
+        for number in order where numbers.contains(number) {
+            guard let page = pdfPages[number],
+                  let rotation = try? Page(document: document, id: document.reference(to: number)).rotation else { continue }
+            if (page.rotation - rotation) % 360 != 0 { page.rotation = (rotation % 360 + 360) % 360 }
+        }
+        refresh(change)
+        showFields(all: false, changed: numbers)
+    }
+
+    /// Makes PDFKit's document list the file's pages, in order. (Pages only PDFKit has,
+    /// which the store couldn't take, stay behind the page they follow.)
+    private func showOrder() {
+        var target: [PDFPage] = order.compactMap { pdfPages[$0] }
+        guard target.count == order.count else { return }
+        let current = (0..<pdf.pageCount).compactMap { pdf.page(at: $0) }
+        for (index, page) in current.enumerated() where pageIDs[ObjectIdentifier(page)]?.page !== page {
+            let before = index > 0 ? target.firstIndex { $0 === current[index - 1] } : nil
+            target.insert(page, at: before.map { $0 + 1 } ?? (index == 0 ? 0 : target.count))
+        }
+        pdf.setPages(target)
+    }
+
+    // MARK: Form fields
+
+    /// The field a widget PDFKit shows belongs to, and the fields that share its name
+    /// (PDFKit takes them for one); empty when the form doesn't list it.
+    private func fields(of widget: PDFAnnotation) -> [FormField] {
+        guard let id = objectID(of: widget), let all = document.acroForm?.fields,
+              let field = all.first(where: { $0.widgetIDs.contains { $0.number == id.number } }) else { return [] }
+        return all.filter { $0.fullName == field.fullName && $0.kind == field.kind }
+    }
+
+    /// Gives the field of `widget` the text `text`: a text field's, or for a choice field
+    /// the option shown as that text, or the text itself. Its widgets are drawn by PDFKit,
+    /// as it draws them on screen. Throws, with nothing changed, when it can't be done here.
+    public func fill(_ widget: PDFAnnotation, with text: String) throws -> Document.Change {
+        let fields = fields(of: widget)
+        guard let kind = fields.first?.kind, kind == .text || kind == .choice else { throw PalimpsestError.refused("not a text or choice field of the form") }
+        // PDFKit can show one choice of several only.
+        guard !fields.contains(where: { document.value(of: $0)?.arrayValue != nil }) else { throw PalimpsestError.refused("a field with several values") }
+        // (No longer than the field takes, /MaxLen, as PDFKit saves it.)
+        let limit = kind == .text ? widget.maximumLength : 0
+        let text = limit > 0 ? String(text.prefix(limit)) : text
+        return try filling(fields) { field in
+            for id in field.widgetIDs { for shown in widgets[id.number] ?? [] { shown.widgetStringValue = text } }
+            guard kind == .choice else { return .text(text) }
+            let options = document.options(of: field)
+            return .choice(text.isEmpty ? [] : [options.first { $0.text == text }?.export ?? text])
+        }
+    }
+
+    /// Turns on the button `widget` (and those of its field with the same state), the
+    /// others of its field off; or turns its field off. Throws when the field's buttons
+    /// have no drawing by state, so that the file can't say which is on.
+    public func press(_ widget: PDFAnnotation, on: Bool) throws -> Document.Change {
+        let fields = fields(of: widget)
+        guard let id = objectID(of: widget), let kind = fields.first?.kind, kind == .checkbox || kind == .radio,
+              fields.allSatisfy({ $0.widgetIDs.allSatisfy { document.onState(ofWidget: $0) != nil } }),
+              let state = document.onState(ofWidget: id) else { throw PalimpsestError.refused("not a button with drawings of its states") }
+        return try filling(fields) { _ in on ? .state(state) : .off }
+    }
+
+    private func filling(_ fields: [FormField], value: (FormField) -> FieldValue) throws -> Document.Change {
+        let numbers = Set(fields.flatMap { $0.widgetIDs.map(\.number) + [$0.id.number] })
+        do {
+            return try edit { document in
+                for field in fields {
+                    for id in try document.setValue(value(field), of: field) {
+                        guard let shown = widgets[id.number]?.first, let picture = StoreAnnotation.pdfKitPicture(of: shown) else {
+                            throw PalimpsestError.refused("widget \(id.number) can't be drawn")
+                        }
+                        let drawing = try Appearance.importing(page: 0, of: picture, into: document)
+                        try document.setAppearance(Self.variableText(drawing, in: document), ofWidget: id)
+                    }
+                }
+            }
+        } catch {
+            showFields(all: false, changed: numbers)
+            throw error
+        }
+    }
+
+    /// A field's drawing, its text marked as the part a reader that changes the value
+    /// replaces (12.7.4.3: /Tx BMC … EMC).
+    private static func variableText(_ drawing: ObjectID, in document: Document) -> ObjectID {
+        let box = document.object(drawing).streamValue?.dictionary["BBox"]?.rectValue ?? .zero
+        return Appearance.form(bbox: box, content: Data("/Tx BMC q /Fm0 Do Q EMC".utf8),
+                               resources: ["XObject": .dictionary(["Fm0": .reference(drawing)])], in: document)
+    }
+
+    /// Makes PDFKit's widgets show the values of the fields among `changed` (or all).
+    private func showFields(all: Bool, changed: Set<Int>) {
+        guard !widgets.isEmpty, all || changed.contains(where: { widgets[$0] != nil }) || changed.contains(where: isField),
+              let fields = document.acroForm?.fields else { return }
+        for field in fields where all || changed.contains(field.id.number) || field.widgetIDs.contains(where: { changed.contains($0.number) }) {
+            let shown = field.widgetIDs.flatMap { id in (widgets[id.number] ?? []).map { (id, $0) } }
+            switch field.kind {
+            case .text, .choice:
+                let value = document.value(of: field)
+                let raw = value?.textValue ?? value?.arrayValue?.compactMap { document.resolve($0).textValue }.first ?? ""
+                let text = field.kind == .choice ? document.options(of: field).first { $0.export == raw }?.text ?? raw : raw
+                for (_, widget) in shown where (widget.widgetStringValue ?? "") != text { widget.widgetStringValue = text }
+            case .checkbox, .radio:
+                let states = shown.map { id, widget in
+                    (widget, document.object(id).dictionaryValue?.name("AS")?.string ?? "Off")
+                }
+                // Those off first: PDFKit keeps one state for a group of radio buttons, so
+                // turning one off later would turn off the one that's on.
+                for on in [false, true] {
+                    for (widget, state) in states where (state != "Off") == on {
+                        widget.buttonWidgetState = on ? .onState : .offState
+                        widget.setValue("/" + state, forAnnotationKey: .appearanceState)
+                    }
+                }
+            default: continue
+            }
+            for (_, widget) in shown {
+                noteShown(widget)
+                if let page = widget.page { pageChanged?(page) }
+            }
+        }
+    }
+
+    private func isField(_ number: Int) -> Bool {
+        document.object(ObjectID(number)).dictionaryValue.map { $0["FT"] != nil || $0["V"] != nil } ?? false
     }
 
     /// The file's page that PDFKit's `page` shows; nil for a page added since the file was
     /// read or saved.
     public func pageID(of page: PDFPage) -> ObjectID? {
-        pageIDs[ObjectIdentifier(page)].flatMap { $0.page === page ? $0.id : nil }
+        pageIDs[ObjectIdentifier(page)].flatMap { $0.page === page && listedPages.contains($0.id.number) ? $0.id : nil }
     }
 
     /// Whether `type` (a subtype, as PDFKit's `type` gives it) is Palimpsest's.
@@ -197,8 +472,10 @@ public final class EditableFile {
         if let page = standIn.page { pageChanged?(page) }
     }
 
-    /// The stand-in showing annotation `id`.
-    public func standIn(for id: ObjectID) -> StoreAnnotation? { standIns[id.number] }
+    /// The stand-in showing annotation `id` (on `page`, when given).
+    public func standIn(for id: ObjectID, on page: PDFPage? = nil) -> StoreAnnotation? {
+        standIns[id.number]?.first { page == nil || $0.page === page }
+    }
 
     // MARK: Stand-ins
 
@@ -212,7 +489,9 @@ public final class EditableFile {
 
     private func refresh(_ change: Document.Change) {
         let numbers = change.objectNumbers
-        for (page, pageID) in pageIDs.values {
+        for number in order {
+            guard let page = pdfPages[number] else { continue }
+            let pageID = document.reference(to: number)
             let shown = page.annotations.compactMap { $0 as? StoreAnnotation }
             let owned = (try? ownedIDs(on: Page(document: document, id: pageID))) ?? []
             guard numbers.contains(pageID.number) || owned.contains(where: { numbers.contains($0.number) })
@@ -230,16 +509,26 @@ public final class EditableFile {
         let numbers = Set(owned.map(\.number))
         for shown in pdfPage.annotations.compactMap({ $0 as? StoreAnnotation }) where !numbers.contains(shown.objectID.number) {
             pdfPage.removeAnnotation(shown)
-            standIns[shown.objectID.number] = nil
+            let others = standIns[shown.objectID.number]?.filter { $0 !== shown } ?? []
+            standIns[shown.objectID.number] = others.isEmpty ? nil : others
         }
+        var here = Dictionary(grouping: pdfPage.annotations.compactMap { $0 as? StoreAnnotation }, by: \.objectID.number)
         for id in owned {
-            if let standIn = standIns[id.number], standIn.page === pdfPage {
+            if let standIn = here[id.number]?.first {
+                here[id.number]?.removeFirst()
                 if let changed, !changed.contains(id.number), !(standIn.formNumber.map(changed.contains) ?? false) { continue }
                 show(values(of: id), on: standIn)
             } else {
                 Self.place(makeStandIn(for: id), on: pdfPage)
             }
         }
+        // PDFKit adds at the end: one put back by an undo goes where /Annots has it.
+        let shown = pdfPage.annotations.compactMap { $0 as? StoreAnnotation }
+        var left = Dictionary(grouping: shown, by: \.objectID.number)
+        let ordered = owned.compactMap { left[$0.number]?.isEmpty == false ? left[$0.number]?.removeFirst() : nil }
+        guard let first = zip(shown, ordered).enumerated().first(where: { $1.0 !== $1.1 })?.offset else { return }
+        for standIn in ordered[first...] { pdfPage.removeAnnotation(standIn) }
+        for standIn in ordered[first...] { Self.place(standIn, on: pdfPage) }
     }
 
     /// Gives a stand-in the annotation's properties, then its drawing (which, for an
@@ -478,6 +767,13 @@ public final class StoreAnnotation: PDFAnnotation {
                                      withProperties: properties)
             copy.bounds = annotation.bounds
             return picture(of: annotation.bounds) { copy.draw(with: .mediaBox, in: $0) }
+        }
+        // A widget isn't to be copied (its value is its field's): drawn back as it was turned.
+        if annotation.type == "Widget", let page = annotation.page, page.rotation % 360 != 0 {
+            return picture(of: annotation.bounds) { context in
+                context.concatenate(page.transform(for: .mediaBox).inverted())
+                annotation.draw(with: .mediaBox, in: context)
+            }
         }
         return picture(of: annotation.bounds) { context in
             if let standIn = annotation as? StoreAnnotation {

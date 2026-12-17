@@ -119,6 +119,28 @@ extension Document {
         return states
     }
 
+    /// The state a button's widget is drawn on in (/AP /N's key that isn't /Off); nil when
+    /// it has no drawing by state.
+    public func onState(ofWidget widget: ObjectID) -> PDFName? { normalStates(widget).first { $0 != "Off" } }
+
+    /// A choice field's options (12.7.5.4, /Opt): the value each stands for, and the text
+    /// it's shown as.
+    public func options(of field: FormField) -> [(export: String, text: String)] {
+        var id: ObjectID? = field.id
+        for _ in 0..<64 {
+            guard let current = id, let d = object(current).dictionaryValue else { return [] }
+            if let options = value("Opt", in: d)?.arrayValue {
+                return options.map { option in
+                    let pair = resolve(option).arrayValue?.compactMap { resolve($0).textValue }
+                    let text = resolve(option).textValue ?? ""
+                    return (pair?.first ?? text, pair?.last ?? text)
+                }
+            }
+            id = d.reference("Parent")
+        }
+        return []
+    }
+
     private func normalStates(_ widget: ObjectID) -> [PDFName] {
         // /N is a dictionary of states, not one stream.
         guard let d = object(widget).dictionaryValue, let ap = value("AP", in: d)?.dictionaryValue,
@@ -174,11 +196,7 @@ extension Document {
                 fieldDictionary["V"] = .array(chosen.map(PDFObject.text))
             }
             // /I: the selected options' indexes, sorted (12.7.5.4).
-            let options = (value("Opt", in: fieldDictionary)?.arrayValue ?? []).map { option -> String? in
-                if let pair = resolve(option).arrayValue, let export = pair.first { return resolve(export).textValue }
-                return resolve(option).textValue
-            }
-            let indexes = options.enumerated().compactMap { chosen.contains($0.element ?? "\u{0}") ? $0.offset : nil }
+            let indexes = options(of: field).enumerated().compactMap { chosen.contains($0.element.export) ? $0.offset : nil }
             fieldDictionary["I"] = indexes.isEmpty ? nil : .array(indexes.map { .integer($0) })
             needAppearance = field.widgetIDs
         default:

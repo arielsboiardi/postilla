@@ -25,6 +25,7 @@ final class IncrementalSaveTests: XCTestCase {
             pdf = try XCTUnwrap(PDFDocument(data: data))
             editor = EditorState(document: pdf)
             bridge = try FileBridge(data: data, document: pdf, options: .postilla)
+            editor.noteInserted = { [bridge] in bridge.noteInserted($0, from: $1, index: $2) }
             draw()
         }
 
@@ -83,7 +84,7 @@ final class IncrementalSaveTests: XCTestCase {
 
         let changed = try XCTUnwrap(before.first { $0.type == "Highlight" })
         let changedID = ids[try XCTUnwrap(before.firstIndex { $0 === changed })]
-        session.editor.edit(changed, actionName: "Colour") { $0.color = .systemGreen }
+        session.editor.edit(changed, actionName: "Colour", .color(.systemGreen))
         let deleted = try XCTUnwrap(before.first { $0.type == "Text" && $0 !== changed })
         let deletedID = ids[try XCTUnwrap(before.firstIndex { $0 === deleted })]
         session.editor.delete(deleted)
@@ -251,6 +252,82 @@ final class IncrementalSaveTests: XCTestCase {
         }
     }
 
+    /// Inserted pages are saved as their file has them, not as PDFKit would write them:
+    /// every key of their annotations, links between them, replies, names. An edit made
+    /// before the save changes only what it is about.
+    func testInsertedPagesKeepWhatPDFKitDoesntKnow() throws {
+        let other = Self.manyKinds()
+        for edited in [false, true] {
+            let session = try Session("readme-example.pdf")
+            let at = session.pdf.pageCount
+            _ = try session.editor.insertPages(fromData: other, at: at)
+            let page = try XCTUnwrap(session.pdf.page(at: at))
+            if edited {
+                let box = try XCTUnwrap(page.annotations.first { $0.type == "FreeText" })
+                session.editor.edit(box, actionName: "Move", .bounds(box.bounds.offsetBy(dx: 20, dy: 10)))
+                let square = try XCTUnwrap(page.annotations.first { $0.type == "Square" })
+                session.editor.edit(square, actionName: "Colour", .color(.systemGreen))
+                session.editor.addArea(CGRect(x: 400, y: 400, width: 50, height: 50), on: page)
+            }
+            let saved = try session.save(as: "readme-example kinds inserted\(edited ? " and edited" : "").pdf")
+            XCTAssertTrue(saved.incremental, saved.whyWhole ?? "")
+            let back = try Palimpsest.Document(data: saved.data), source = try Palimpsest.Document(data: other)
+            func annotations(_ document: Palimpsest.Document, _ page: Int) throws -> [String: PDFDictionary] {
+                Dictionary(try document.page(at: page).annotations.map { ($0.name ?? "new", $0.dictionary) }) { first, _ in first }
+            }
+            let now = try annotations(back, at), then = try annotations(source, 0)
+            XCTAssertEqual(now.count, then.count + (edited ? 1 : 0))
+            for (name, was) in then {
+                let d = try XCTUnwrap(now[name], name)
+                for (key, value) in was where !["P", "Dest", "IRT", "Rect"].contains(key) {
+                    if edited, name == "box" && ["CL", "DA"].contains(key) || name == "square" && key == "C" { continue }
+                    XCTAssertEqual(d[key], value, "\(name) /\(key.string)")
+                }
+            }
+            XCTAssertEqual(now["reply"]?.reference("IRT").flatMap { back.object($0).dictionaryValue?["NM"]?.textValue }, "note")
+            let target = try XCTUnwrap(now["link"]?["Dest"]?.arrayValue?.first?.referenceValue)
+            XCTAssertEqual(try back.pageIndex(of: target), at + 1)
+            if edited { XCTAssertEqual(now["box"]?["CL"], .numbers([220, 110, 250, 140])) }
+            // Saved again, and the insertion undone: still an update.
+            XCTAssertEqual(try session.save(as: "readme-example kinds inserted again.pdf").data, saved.data)
+        }
+    }
+
+    /// A page moved after one was inserted (PDFKit's own exchange of pages fails then).
+    func testPagesMoveAfterAnInsert() throws {
+        let session = try Session("export-marks.pdf")
+        let pages = (0..<session.pdf.pageCount).compactMap { session.pdf.page(at: $0) }
+        session.editor.insertBlankPage(at: 1)
+        let blank = try XCTUnwrap(session.pdf.page(at: 1))
+        session.editor.movePages([1], to: session.pdf.pageCount)
+        XCTAssertEqual((0..<session.pdf.pageCount).compactMap { session.pdf.page(at: $0) }, pages + [blank])
+        let saved = try session.save(as: "export-marks inserted and moved.pdf")
+        XCTAssertTrue(saved.incremental, saved.whyWhole ?? "")
+    }
+
+    /// Two pages with annotations PDFKit knows only in part.
+    static func manyKinds() -> Data {
+        let objects = [
+            (1, "<</Type/Catalog/Pages 2 0 R>>"), (2, "<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2/MediaBox[0 0 600 800]>>"),
+            (3, "<</Type/Page/Parent 2 0 R/Annots[11 0 R 12 0 R 13 0 R 14 0 R 15 0 R 16 0 R 17 0 R]>>"), (4, "<</Type/Page/Parent 2 0 R>>"),
+            (11, "<</Type/Annot/Subtype/Square/Rect[10 10 30 30]/C[1 0 0]/F 4/NM(square)/Vendor<</Deep[1 2 (x)]>>/BE<</S/C/I 2>>/RD[2 2 2 2]>>"),
+            (12, "<</Type/Annot/Subtype/Line/Rect[50 10 90 30]/L[52 12 88 28]/LE[/Slash/Butt]/C[1 0 0]/LL 8/Cap true/F 4/NM(line)/Contents(l)>>"),
+            (13, "<</Type/Annot/Subtype/Text/Rect[100 10 120 30]/Name/Vendor#20Icon/Contents(note)/NM(note)/F 28/RC(<body><p>note</p></body>)>>"),
+            (14, "<</Type/Annot/Subtype/Text/Rect[130 10 150 30]/Contents(reply)/NM(reply)/IRT 13 0 R/RT/R/F 28>>"),
+            (15, "<</Type/Annot/Subtype/FreeText/IT/FreeTextCallout/Rect[200 100 300 160]/CL[200 100 230 130]/RD[30 0 0 30]/Contents(c)/DA(/Helv 12 Tf 0 g)/F 4/NM(box)>>"),
+            (16, "<</Type/Annot/Subtype/Link/Rect[10 200 60 220]/Dest[4 0 R/XYZ 5 500 0]/Border[0 0 0]/H/N/F 4/NM(link)>>"),
+            (17, "<</Type/Annot/Subtype/Polygon/Rect[300 300 400 400]/Vertices[300 300 400 300 350 400]/C[0 0 1]/F 4/NM(polygon)>>"),
+        ]
+        var out = "%PDF-1.7\n", table = "0000000000 65535 f\r\n", entries: [Int: Int] = [:]
+        for (number, body) in objects {
+            entries[number] = out.utf8.count
+            out += "\(number) 0 obj\n\(body)\nendobj\n"
+        }
+        let start = out.utf8.count
+        for number in 1...17 { table += entries[number].map { String(format: "%010ld 00000 n\r\n", $0) } ?? "0000000000 00000 f\r\n" }
+        return Data((out + "xref\n0 18\n" + table + "trailer\n<</Size 18/Root 1 0 R>>\nstartxref\n\(start)\n%%EOF\n").utf8)
+    }
+
     // MARK: What counts as changed
 
     /// An edit undone leaves the annotation as the file has it: nothing is written.
@@ -261,7 +338,7 @@ final class IncrementalSaveTests: XCTestCase {
         session.editor.undoManager = undo
         let highlight = try XCTUnwrap(session.pdf.page(at: 0)?.annotations.first { $0.type == "Highlight" })
         undo.beginUndoGrouping()
-        session.editor.edit(highlight, actionName: "Colour") { $0.color = .systemGreen }
+        session.editor.edit(highlight, actionName: "Colour", .color(.systemGreen))
         undo.endUndoGrouping()
         undo.undo()
         let saved = try session.save(as: "readme-example edited and undone.pdf")
@@ -336,7 +413,7 @@ final class IncrementalSaveTests: XCTestCase {
             ink.add(path)
         }
         // Through an edit.
-        session.editor.edit(ink, actionName: "Change Stroke") { _ in replaceStroke(5) }
+        session.editor.changeProperties(of: ink, actionName: "Change Stroke") { _ in replaceStroke(5) }
         let second = try session.save(as: "readme-example ink changed as update.pdf")
         XCTAssertNotEqual(try strokes(second.data), try strokes(first.data))
         // Behind the editor's back: still saved, and reported.
@@ -356,7 +433,7 @@ final class IncrementalSaveTests: XCTestCase {
     func testChangesTheUpdateDropsAreCaughtByReadingBack() throws {
         let session = try Session("buttons.pdf")
         let box = try Self.widget("agree", 0, in: session.pdf)
-        session.editor.edit(box, actionName: "Move") { $0.bounds = $0.bounds.offsetBy(dx: 40, dy: 0) }
+        session.editor.edit(box, actionName: "Move", .bounds(box.bounds.offsetBy(dx: 40, dy: 0)))
         let saved = try XCTUnwrap(session.bridge.save(session.pdf))
         XCTAssertFalse(saved.incremental)
         XCTAssertTrue(saved.whyWhole?.contains("/Rect") == true, saved.whyWhole ?? "")

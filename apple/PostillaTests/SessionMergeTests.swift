@@ -33,7 +33,7 @@ final class SessionMergeTests: XCTestCase {
         document.editor.addArea(CGRect(x: 100, y: 100, width: 120, height: 60), on: page)
         document.save()
         let area = try XCTUnwrap(page.annotations.last)
-        document.editor.edit(area, actionName: "Move") { $0.bounds = $0.bounds.offsetBy(dx: 40, dy: 0) }
+        document.editor.edit(area, actionName: "Move", .bounds(area.bounds.offsetBy(dx: 40, dy: 0)))
         document.save()
         document.editor.addNote(at: CGPoint(x: 300, y: 300), on: page)
         document.save()

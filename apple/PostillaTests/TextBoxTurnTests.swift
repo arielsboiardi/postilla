@@ -101,7 +101,7 @@ final class TextBoxTurnTests: XCTestCase {
             assertReads(try XCTUnwrap(PDFDocument(data: reopened)?.page(at: 0)), "\(degrees)° opened and turned back, saved")
             // And when it's changed there.
             let openedBox = try XCTUnwrap(openedPage.annotations.first { $0.isTextBox })
-            opened.step { opened.editor.edit(openedBox, actionName: "Change Color") { $0.fontColor = .blue } }
+            opened.step { opened.editor.edit(openedBox, actionName: "Change Color", .textColor(.blue)) }
             assertReads(openedPage, "\(degrees)° opened, turned back and recoloured, on screen")
             let recoloured = try opened.save("recoloured")
             assertReads(try XCTUnwrap(PDFDocument(data: recoloured)?.page(at: 0)), "\(degrees)° opened, turned back and recoloured, saved")

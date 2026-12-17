@@ -42,7 +42,9 @@ with tests of its own (`Tests/PalimpsestKitTests`); Postilla's use of it is test
 | `PalimpsestKit/FileBridge.swift` | Saving a PDFKit document as an update of its file: matching, what changed, the read-back check |
 | `Document.swift` (journal) | `recordingChange`, `undo`, `redo`: undo by putting back the objects an edit changed |
 | `Appearance.swift` (drawing) | `drawShape`: square and circle appearances; `standalonePage`: an appearance as a one-page PDF, for Core Graphics |
-| `PalimpsestKit/EditableFile.swift` | Trial: a file kept by Palimpsest for the whole session, the annotations an app edits shown in PDFKit by stand-ins |
+| `PalimpsestKit/EditableFile.swift` | Trial: a file kept by Palimpsest for the whole session: annotations shown in PDFKit by stand-ins, pages and field values changed in the file first |
+| `PalimpsestKit/PageSource.swift` | The file pages are inserted from, read by Palimpsest |
+| `PalimpsestKit/PageOrder.swift` | Putting PDFKit's pages in an order without its page exchange, which fails after an insertion |
 | `PalimpsestKit/EditStamps.swift` | `markEdited()` and `EditStamp`: an app's record of the annotations it changed, undo included |
 
 Where the code differs from the draft above:
@@ -573,7 +575,12 @@ back, and isn't written.
 **Saving.** PDFKit writes its copy of the document, and the bridge tells Palimpsest what
 of it to take (`Document.adoptEdits(from:pages:)`):
 
-- each page: the original page it is, or new (blank, pasted, from another file);
+- each page: the original page it is, or new (blank, pasted, from another file). A page
+  from another file is imported from that file's bytes, not from PDFKit's copy
+  (`noteInserted(_:from:index:)`, `PageSource`): PDFKit drops /CL, /Vertices, /BE, /RD,
+  /IRT, /LL, other apps' keys and /NM from a page given to another document. What was
+  then edited on it is taken from the copy. Pages of a file Palimpsest can't read (an
+  encrypted one) still come from PDFKit's copy, with a log entry;
 - each annotation: unchanged (the file's object is kept as it is), changed (the copy's
   dictionary goes into the original object, keeping keys PDFKit drops, such as
   /StructParent, /OC and /IRT), or new;
@@ -594,7 +601,8 @@ the widget) are taken, with what describes the value (/RV is dropped, a choice f
 /I worked out again); it keeps its own drawings when it has one for its new state. If
 neither it nor the copy has a drawing for that state (PDFKit's `/ChoiceN` names),
 Palimpsest refuses rather than write a button that shows nothing. Signature fields are
-never taken.
+never taken. A choice field's value is written as the option's export value (12.7.5.4):
+PDFKit writes the text the option is shown as.
 
 Pages missing from the copy are taken out of the page tree, the order is the copy's, and
 a rotation that differs is set on the page. A page taken out isn't freed: it stays in the
@@ -701,9 +709,9 @@ drawings, lines, highlights, underlines (straight and squiggly), strikeouts and 
   turns from one to the other in place). A `FileBridge` built on the store (`store:`) takes every other edit from
   PDFKit as before, leaves the stand-ins to the store, and builds its update on the
   store's document, so one save writes both.
-- Postilla's editing code is unchanged: it sets a stand-in's PDFKit properties as for any
-  annotation (colour, fill, opacity, outline, dashes, bounds, strokes, a line's ends).
-  At the end of each edit, `StoreKeys` writes them as the annotation's keys (Postilla's
+- Each edit says what it changes (`AnnotationEdit`: colour, bounds, a line's points…). On
+  an annotation of PDFKit's it sets the properties (`apply(to:)`); on a stand-in it
+  writes only its own keys into the file's object (`write(into:now:)`; Postilla's
   own /Postilla… keys, and /Postilla… ones from before the rename taken as those), its appearance is drawn, and the change is the
   undo step. Areas are drawn by Palimpsest; drawings and lines by PDFKit as a brush
   (`StoreAnnotation.pdfKitPicture`, imported with `Appearance.importing`); notes,
@@ -717,10 +725,23 @@ drawings, lines, highlights, underlines (straight and squiggly), strikeouts and 
   on no page, since PDFKit turns most types' drawings by their page's turn. New areas and deleted ones are
   added to and removed from the file's objects.
 - **What an edit doesn't touch stays the file's.** PDFKit's properties can't hold a CMYK
-  colour, a line's /Slash end or another app's icon, so `StoreKeys.merging` compares what
-  it writes for the stand-in with what it writes for the stand-in as it was
-  (`EditableFile.unedited`), and takes only the keys that differ. An annotation only
-  moved, or given another note, keeps its drawing, another app's included.
+  colour, a line's /Slash end or another app's icon, so nothing is read back from them:
+  an edit changes its own keys only. An annotation only moved, or given another note,
+  keeps its drawing, another app's included.
+- **Pages** are turned, moved, deleted and inserted in the file first, and PDFKit's list
+  is made to match (`EditableFile.insertPages`, `edit`). An inserted page's annotations
+  are the store's at once. A deleted page stays in the file outside the tree
+  (`Document.takeOutPages`), as in a save through the copy.
+- **Fields** are filled in the file (`fill`, `press`), and PDFKit's widgets follow, also
+  on undo. Buttons use the drawings they have; text and choices are drawn by PDFKit. A
+  field the form doesn't list, one with several values, or a button without drawings by
+  state is filled through PDFKit as before.
+- **A save doesn't use PDFKit's copy** when the store has everything PDFKit shows
+  (`FileBridge.outsideStore`): it's `savedData()`, read back. Debug builds still make the
+  copy, to compare. Otherwise (a link changed, a page from an encrypted file) the save is
+  the bridge's; `savedThroughCopy` says why.
+- An annotation listed on several pages has a stand-in on each, and deleting it from one
+  page leaves it on the others.
 - Values the file gives by reference (/Rect 7 0 R) are followed before anything is shown
   (`directValues(of:)`).
 - Each new look is drawn anew, so a drawing replaced before a save is an object nothing refers
@@ -756,14 +777,13 @@ drawings, lines, highlights, underlines (straight and squiggly), strikeouts and 
   alone would write the stand-ins without their drawings, used links with both /A and
   /Dest, and objects nothing uses.
 - The store pairs its pages with PDFKit's by identity, so areas stay with their pages
-  through page edits. An area drawn on a page the file doesn't have yet (inserted since
-  the last save) is PDFKit's, and stays PDFKit's.
+  through page edits. Only a page the store couldn't take (see above) isn't its own; an
+  area drawn on it is PDFKit's, and stays PDFKit's.
 - When the update can't be made, nothing is written over the file (as for signed files):
   Save a Copy writes PDFKit's copy elsewhere.
 
 **Not tried yet**: stand-ins in the live `PDFView` (tiles, scrolling, the selection
-overlay), a deleted stand-in brought back by undo (it comes back last in PDFKit's list,
-and so is saved last in /Annots), popups of owned annotations (a note's stand-in has
+overlay), popups of owned annotations (a note's stand-in has
 none; Postilla edits a note's text in its own card), live previews of style sliders, and
 recolouring a stamp once placed (Postilla offers it only on its own `StampAnnotation`,
 which a stand-in isn't; the stamp's content is in memory only, so its drawing can't be
@@ -771,8 +791,9 @@ made again in another colour).
 
 **Phases**:
 
-1. *Pages.* Page edits (insert, remove, move, rotate, pages from other files) become
-   edits of the document, and PDFKit's pages are moved to match, as now. Untitled and
+1. *Pages* (done, behind the trial setting). Page edits (insert, remove, move, rotate,
+   pages from other files) are edits of the document, and PDFKit's pages are moved to
+   match. Not done: untitled and
    extracted documents become `Document()` with imported pages (`importPages`), so they
    keep their annotations' objects.
 2. *Annotations Postilla makes*: squares and circles (done, behind the trial setting),
@@ -797,7 +818,7 @@ made again in another colour).
      macOS release that draws differently is caught.
    - *Later*: Palimpsest's own drawing in place of the brush, type by type where it
      matters: shapes (done), then markup, ink and lines; text boxes last (fonts, 9.6).
-3. *Forms*: values set with `Forms.setValue`. Checkboxes and radio buttons keep their
+3. *Forms* (done, behind the trial setting): values set with `Forms.setValue`. Checkboxes and radio buttons keep their
    own drawings for each state; text fields drawn by the brush, then by Palimpsest with
    the field's /DA font.
 4. *Annotations from other apps*: owned as they are; an edit of one draws its appearance

@@ -266,6 +266,9 @@ final class EditorState: ObservableObject {
     /// Some pages as a new file, written by Palimpsest from what a save would write
     /// (`FileBridge.pdfData(ofPages:of:)`). Set by the document when it has a bridge.
     var writePages: (([Int]) throws -> Data)?
+    /// Told of each page inserted from another file, and which it is of that file: a save
+    /// takes it from there (`FileBridge.noteInserted`). Set by the document with a bridge.
+    var noteInserted: ((PDFPage, PageSource, Int) -> Void)?
     var undoManager: UndoManager?
     /// Called after every change to the document (including undo and redo), e.g. to autosave.
     var onChange: (() -> Void)?
@@ -280,6 +283,8 @@ final class EditorState: ObservableObject {
     private var positionShown = false
     private var pendingPositionSave: DispatchWorkItem?
     private var liveEdit: (annotation: PDFAnnotation, before: AnnotationSnapshot)?
+    /// What the gesture has come to: the change to make when it ends.
+    private var lastLiveEdit: AnnotationEdit?
 
     private lazy var linkPreviewer = LinkPreviewer(document: document)
     private var previewLink: (link: PDFAnnotation, content: LinkPreviewContent)?
@@ -946,10 +951,10 @@ final class EditorState: ObservableObject {
             }
             let rects = TextLineGeometry.lineRects(for: combined, on: page)
             let notes = joining.map { note(of: $0) }.filter { !$0.isEmpty }
-            edit(keeper, actionName: actionName) {
-                AnnotationFactory.setLines(rects, of: $0)
-                $0.contents = notes.isEmpty ? nil : notes.joined(separator: "\n\n")
-            }
+            var edits: [AnnotationEdit] = [.lines(rects)]
+            // Its own note stays as it is, unless another joins it.
+            if joining.count > 1, !notes.isEmpty { edits.append(.note(notes.joined(separator: "\n\n"))) }
+            edit(keeper, actionName: actionName, edits)
             let others = joining.dropFirst().map { (page, $0) }
             if !others.isEmpty { remove(others, actionName: actionName) }
             if let view = pdfView { view.annotationsChanged(on: page) }
@@ -1050,6 +1055,8 @@ final class EditorState: ObservableObject {
 
     /// The text box being typed in, as it was before (nil: new).
     private var textEditBefore: AnnotationSnapshot?
+    /// Its style's changes while it's typed in, for a box the file keeps.
+    private var textStyleEdits: [AnnotationEdit] = []
 
     /// Adds an empty text box in the Text tool's style, its top-left corner on screen at
     /// `topLeft` (page coordinates), `width` wide there or growing with its text, and
@@ -1080,6 +1087,7 @@ final class EditorState: ObservableObject {
         if let current = textEditingAnnotation, current !== annotation { endTextEditing() }
         noteEditingAnnotation = nil
         textEditBefore = isNew ? nil : AnnotationSnapshot(annotation)
+        textStyleEdits = []
         textEditingAnnotation = annotation
         selectedAnnotation = annotation
         pdfView?.showTextEditor(for: annotation)
@@ -1099,12 +1107,17 @@ final class EditorState: ObservableObject {
 
     /// Changes a text box's style. While typing in it, the change is part of the typing's
     /// undo step (a box being typed in for the first time isn't in the document yet).
-    func styleTextBox(_ annotation: PDFAnnotation, actionName: String, change: (PDFAnnotation) -> Void) {
+    func styleTextBox(_ annotation: PDFAnnotation, actionName: String, _ edits: AnnotationEdit...) {
+        styleTextBox(annotation, actionName: actionName, edits)
+    }
+
+    func styleTextBox(_ annotation: PDFAnnotation, actionName: String, _ edits: [AnnotationEdit]) {
         guard annotation === textEditingAnnotation else {
-            edit(annotation, actionName: actionName, change: change)
+            edit(annotation, actionName: actionName, edits)
             return
         }
-        change(annotation)
+        for edit in edits { edit.apply(to: annotation) }
+        textStyleEdits += edits
         annotation.markEdited()
         annotation.refreshAppearance()
         if let page = annotation.page { pdfView?.annotationsChanged(on: page) }
@@ -1124,7 +1137,8 @@ final class EditorState: ObservableObject {
     /// the box stays selected, for its bar.
     func endTextEditing(select: Bool = true) {
         guard let annotation = textEditingAnnotation else { return }
-        let before = textEditBefore
+        let before = textEditBefore, styleEdits = textStyleEdits
+        textStyleEdits = []
         textEditingAnnotation = nil
         textEditBefore = nil
         pdfView?.hideTextEditor()
@@ -1149,7 +1163,7 @@ final class EditorState: ObservableObject {
                 delete(annotation)
             } else if let standIn = annotation as? StoreAnnotation {
                 // The file's: the typing (or nothing) becomes a change to it.
-                commitStore(standIn, actionName: "Edit Text")
+                commitStore(standIn, styleEdits + [.text(annotation.contents ?? "")], actionName: "Edit Text")
             } else if before != AnnotationSnapshot(annotation) {
                 annotation.modificationDate = Date()
                 annotation.markEdited()
@@ -1215,14 +1229,9 @@ final class EditorState: ObservableObject {
         // A text box's text is the box itself: emptied, it goes.
         if annotation.isTextBox {
             if trimmed.isEmpty { return delete(annotation) }
-            return edit(annotation, actionName: "Edit Text") {
-                $0.contents = text
-                $0.fitText()
-            }
+            return edit(annotation, actionName: "Edit Text", .text(text))
         }
-        edit(annotation, actionName: trimmed.isEmpty ? "Delete Note" : "Edit Note") {
-            $0.contents = trimmed.isEmpty ? nil : text
-        }
+        edit(annotation, actionName: trimmed.isEmpty ? "Delete Note" : "Edit Note", .note(trimmed.isEmpty ? nil : text))
     }
 
     /// A sticky note or a caret left empty when its editor closes (e.g. placed, then
@@ -1243,14 +1252,21 @@ final class EditorState: ObservableObject {
         remove(items, actionName: "Delete \(annotation.displayName)")
     }
 
-    /// A one-shot, undoable property change.
-    func edit(_ annotation: PDFAnnotation, actionName: String, change: (PDFAnnotation) -> Void) {
-        if let standIn = annotation as? StoreAnnotation {
-            let color = standIn.color
-            change(standIn)
-            Self.showAsDrawn(standIn, colorBefore: color)
-            return commitStore(standIn, actionName: actionName)
+    /// A one-shot, undoable change.
+    func edit(_ annotation: PDFAnnotation, actionName: String, _ edits: AnnotationEdit...) {
+        edit(annotation, actionName: actionName, edits)
+    }
+
+    func edit(_ annotation: PDFAnnotation, actionName: String, _ edits: [AnnotationEdit]) {
+        if let standIn = annotation as? StoreAnnotation { return commitStore(standIn, edits, actionName: actionName) }
+        changeProperties(of: annotation, actionName: actionName) { annotation in
+            for edit in edits { edit.apply(to: annotation) }
+            annotation.applyStoredStyle()
         }
+    }
+
+    /// A one-shot, undoable change to the properties of an annotation PDFKit keeps.
+    func changeProperties(of annotation: PDFAnnotation, actionName: String, change: (PDFAnnotation) -> Void) {
         let before = AnnotationSnapshot(annotation)
         change(annotation)
         Self.showAsDrawn(annotation, colorBefore: before.color)
@@ -1273,10 +1289,12 @@ final class EditorState: ObservableObject {
     /// Continuous changes (dragging, sliders): one undo step for the whole gesture.
     func beginLiveEdit(_ annotation: PDFAnnotation) {
         liveEdit = (annotation, AnnotationSnapshot(annotation))
+        lastLiveEdit = nil
     }
 
-    func liveEdit(_ annotation: PDFAnnotation, change: (PDFAnnotation) -> Void) {
-        change(annotation)
+    func liveEdit(_ annotation: PDFAnnotation, _ edit: AnnotationEdit) {
+        edit.apply(to: annotation)
+        lastLiveEdit = edit
         // The file's (the trial setting): drawn from what changes until the change is made
         // and drawn (but stamps, whose drawing only the file has).
         if let standIn = annotation as? StoreAnnotation, !standIn.isStamp { standIn.isBeingEdited = true }
@@ -1290,7 +1308,8 @@ final class EditorState: ObservableObject {
         guard let (annotation, before) = liveEdit else { return }
         liveEdit = nil
         if let standIn = annotation as? StoreAnnotation {
-            commitStore(standIn, actionName: actionName)
+            if let lastLiveEdit { commitStore(standIn, [lastLiveEdit], actionName: actionName) }
+            lastLiveEdit = nil
             standIn.isBeingEdited = false
             if let page = standIn.page { pdfView?.annotationsChanged(on: page) }
             return
@@ -1336,6 +1355,9 @@ final class EditorState: ObservableObject {
     func rotatePages(_ indices: [Int], by degrees: Int) {
         let pages = indices.compactMap { document.page(at: $0) }
         guard !pages.isEmpty else { return }
+        if changePagesInStore(pages, actionName: pages.count == 1 ? "Rotate Page" : "Rotate Pages", { file in
+            for index in Set(indices) { try file.setRotation(try file.page(at: index).rotation + degrees, ofPage: index) }
+        }) { return }
         // Annotations turn with their page (but notes, whose icons stay upright).
         for page in pages { page.rotation = ((page.rotation + degrees) % 360 + 360) % 360 }
         undoManager?.registerUndo(withTarget: self) { target in
@@ -1349,6 +1371,9 @@ final class EditorState: ObservableObject {
         let sorted = Array(Set(indices)).sorted()
         guard !sorted.isEmpty, sorted.count < document.pageCount else { return }
         let removed = sorted.compactMap { index in document.page(at: index).map { (index, $0) } }
+        if changePagesInStore(removed.map(\.1), actionName: removed.count == 1 ? "Delete Page" : "Delete Pages", {
+            try $0.takeOutPages(at: IndexSet(sorted))
+        }) { return }
         for (index, _) in removed.reversed() { document.removePage(at: index) }
         selectedAnnotation = nil
         undoManager?.registerUndo(withTarget: self) { target in
@@ -1409,9 +1434,9 @@ final class EditorState: ObservableObject {
     private func setPageOrder(_ pages: [PDFPage], actionName: String) {
         let before = (0..<document.pageCount).compactMap { document.page(at: $0) }
         guard pages.count == before.count else { return }
-        for (index, page) in pages.enumerated() where document.page(at: index) !== page {
-            document.exchangePage(at: index, withPageAt: document.index(for: page))
-        }
+        let action = actionName
+        if changePagesInStore(pages, actionName: action, { try $0.setPageOrder(pages.map { page in before.firstIndex { $0 === page }! }) }) { return }
+        document.setPages(pages)
         undoManager?.registerUndo(withTarget: self) { target in
             target.setPageOrder(before, actionName: actionName)
         }
@@ -1425,7 +1450,11 @@ final class EditorState: ObservableObject {
     func insertBlankPage(at index: Int) -> Int? {
         let at = max(0, min(index, document.pageCount))
         let model = document.page(at: min(at, document.pageCount - 1))
-        guard let page = Self.blankPage(like: model) else { return nil }
+        guard let data = Self.blankPage(like: model), let page = PDFDocument(data: data)?.page(at: 0) else { return nil }
+        let turn = model?.rotation ?? 0
+        if store != nil, let source = try? PageSource(data: data), let copy = page.copy() as? PDFPage,
+           insertInStore([(copy, source, 0)], at: at, turned: turn, actionName: "Insert Blank Page") { return at }
+        page.rotation = turn
         insertPages([(at, page)], actionName: "Insert Blank Page")
         return at
     }
@@ -1447,6 +1476,7 @@ final class EditorState: ObservableObject {
     func insertPages(fromData data: Data, at index: Int) throws -> Range<Int> {
         guard let source = PDFDocument(data: data) else { throw PageInsertError.notPDF }
         guard !source.isLocked else { throw PageInsertError.lockedData }
+        source.notePageSource(data)
         ReplaceLinks.linkPairs(in: source)
         return insertPages(from: [source], pages: nil, at: index, actionName: "Paste")
     }
@@ -1460,15 +1490,37 @@ final class EditorState: ObservableObject {
     private func insertPages(from sources: [PDFDocument], pages: [Int]?, at index: Int,
                              actionName verb: String) -> Range<Int> {
         var copies: [PDFPage] = []
+        var origins: [(PDFPage, PageSource, Int)] = []
         for source in sources {
             // Copies of links as they came, not with actions PDFKit has given them.
             LinkTargets.keepDestinations(in: source)
             for i in pages ?? Array(0..<source.pageCount) {
-                if let page = source.page(at: i)?.copy() as? PDFPage { copies.append(page) }
+                guard let page = source.page(at: i)?.copy() as? PDFPage else { continue }
+                copies.append(page)
+                if let file = source.pageSource { origins.append((page, file, i)) }
             }
         }
         let at = max(0, min(index, document.pageCount))
         guard !copies.isEmpty else { return at..<at }
+        if store != nil {
+            // In the file, as their files have them (or as PDFKit writes a file Palimpsest
+            // can't take pages from: an encrypted one, say).
+            var items: [(page: PDFPage, source: PageSource, index: Int)] = []
+            for source in sources {
+                guard let file = source.pageSource ?? ReplaceLinks.standardData(of: source).flatMap({ try? PageSource(data: $0) }) else { break }
+                for i in pages ?? Array(0..<source.pageCount) {
+                    if let page = source.page(at: i)?.copy() as? PDFPage { items.append((page, file, i)) }
+                }
+            }
+            if items.count == copies.count {
+                LinkTargets.noteDestinationLinks(on: items.map(\.page))
+                ButtonAppearances.noteSources(on: items.map(\.page))
+                if insertInStore(items, at: at, actionName: copies.count == 1 ? "\(verb) Page" : "\(verb) Pages") {
+                    if !hasFormFields { hasFormFields = Self.hasFormFields(on: items.map(\.page)) }
+                    return at..<at + items.count
+                }
+            }
+        }
         // Pages copied within the document bring their carets' names along.
         ReplaceLinks.renameCarets(on: copies, joining: document)
         LinkTargets.noteDestinationLinks(on: copies)
@@ -1476,6 +1528,7 @@ final class EditorState: ObservableObject {
         if !hasFormFields { hasFormFields = Self.hasFormFields(on: copies) }
         let items = copies.enumerated().map { (at + $0.offset, $0.element) }
         insertPages(items, actionName: copies.count == 1 ? "\(verb) Page" : "\(verb) Pages")
+        for (page, file, i) in origins { noteInserted?(page, file, i) }
         return at..<at + copies.count
     }
 
@@ -1483,8 +1536,9 @@ final class EditorState: ObservableObject {
     static func openSource(_ url: URL) throws -> PDFDocument {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        guard let source = PDFDocument(url: url) else { throw PageInsertError.unreadable(url) }
+        guard let data = try? Data(contentsOf: url), let source = PDFDocument(data: data) else { throw PageInsertError.unreadable(url) }
         guard !source.isLocked else { throw PageInsertError.locked(url) }
+        source.notePageSource(data)
         ReplaceLinks.linkPairs(in: source)
         return source
     }
@@ -1527,8 +1581,8 @@ final class EditorState: ObservableObject {
         }
     }
 
-    /// An empty page with `model`'s size and rotation (US Letter without one).
-    private static func blankPage(like model: PDFPage?) -> PDFPage? {
+    /// A PDF of one empty page of `model`'s size (US Letter without one).
+    private static func blankPage(like model: PDFPage?) -> Data? {
         var box = model?.bounds(for: .cropBox) ?? CGRect(x: 0, y: 0, width: 612, height: 792)
         box.origin = .zero
         let data = NSMutableData()
@@ -1537,12 +1591,10 @@ final class EditorState: ObservableObject {
         context.beginPDFPage(nil)
         context.endPDFPage()
         context.closePDF()
-        guard let page = PDFDocument(data: data as Data)?.page(at: 0) else { return nil }
-        page.rotation = model?.rotation ?? 0
-        return page
+        return data as Data
     }
 
-    private func pagesDidChange() {
+    func pagesDidChange() {
         pdfView?.layoutDocumentView()
         revision += 1
         onChange?()

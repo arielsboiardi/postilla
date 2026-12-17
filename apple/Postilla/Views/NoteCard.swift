@@ -45,9 +45,7 @@ struct NoteCard: View {
                     ColorDots(selection: annotation.isCaret ? annotation.caretColor : annotation.color, size: 13) { color in
                         // Both halves of a Replace mark change together.
                         for member in [annotation, annotation.textEditPartner].compactMap({ $0 }) {
-                            editor.edit(member, actionName: "Change Color") {
-                                $0.color = color.withAlphaComponent($0.color.alphaValue)
-                            }
+                            editor.edit(member, actionName: "Change Color", .color(color))
                         }
                     }
                     .transition(.opacity)

@@ -124,7 +124,7 @@ private struct FormatControls: View {
             HStack(spacing: 2) {
                 lineControls
                 OpacityButton(value: annotation.map { Double($0.opacity) } ?? style.opacity) { opacity in
-                    change("Change Opacity", annotation: { $0.setOpacity(opacity) }, tool: { $0.opacity = opacity })
+                    change("Change Opacity", annotation: [.opacity(opacity)], tool: { $0.opacity = opacity })
                 }
             }
         case .area:
@@ -139,18 +139,15 @@ private struct FormatControls: View {
     private var lineControls: some View {
         HStack(spacing: 2) {
             WidthButton(width: annotation?.lineWidth ?? style.width) { width in
-                change("Change Thickness", annotation: { $0.changeLineWidth(width) }, tool: { $0.width = width })
+                change("Change Thickness", annotation: [.width(width)], tool: { $0.width = width })
             }
             DashButton(dash: annotation?.lineDash ?? style.dash) { dash in
-                change("Change Line Style", annotation: { $0.setLineDash(dash) }, tool: { $0.dash = dash })
+                change("Change Line Style", annotation: [.dash(dash)], tool: { $0.dash = dash })
             }
             // An open Line can have arrows, while it's solid; a drawing or a closed Line can't.
             if let arrows = lineArrows {
                 ArrowsButton(arrows: arrows) { arrows in
-                    change("Change Arrows", annotation: { annotation in
-                        guard let points = annotation.splinePoints else { return }
-                        AnnotationFactory.setSpline(points, arrows: arrows, of: annotation)
-                    }, tool: { $0.arrows = arrows })
+                    change("Change Arrows", annotation: annotation?.splinePoints.map { [.line($0, arrows: arrows)] } ?? [], tool: { $0.arrows = arrows })
                 }
             }
         }
@@ -182,7 +179,7 @@ private struct FormatControls: View {
             if outlined {
                 lineControls
                 OpacityButton(value: annotation.map { Double($0.opacity) } ?? style.opacity) { opacity in
-                    change("Change Opacity", annotation: { $0.setOpacity(opacity) }, tool: { $0.opacity = opacity })
+                    change("Change Opacity", annotation: [.opacity(opacity)], tool: { $0.opacity = opacity })
                 }
             }
 
@@ -201,11 +198,11 @@ private struct FormatControls: View {
                                 sameAs: ownFill == nil ? true : false) { picked in
                         let fill = picked.map { $0.withAlphaComponent(1) }
                             .flatMap { PDFAnnotation.sameColor($0, mainColor) ? nil : $0 }
-                        change("Change Fill Colour", annotation: { $0.setFillColor(fill) }, tool: { $0.fillColor = fill })
+                        change("Change Fill Colour", annotation: [.fillColor(fill)], tool: { $0.fillColor = fill })
                     }
                 }
                 OpacityButton(value: annotation.map { Double($0.fillOpacity) } ?? style.fillOpacity, help: "Fill opacity") { opacity in
-                    change("Change Fill", annotation: { $0.setFill(true, opacity: opacity) }, tool: { $0.fillOpacity = opacity })
+                    change("Change Fill", annotation: [.fill(true, opacity: opacity, color: nil)], tool: { $0.fillOpacity = opacity })
                 }
             }
         }
@@ -214,14 +211,14 @@ private struct FormatControls: View {
     private func setOutline(_ outlined: Bool) {
         let tool = editor.style(for: .area)
         change(outlined ? "Add Outline" : "Remove Outline",
-               annotation: { $0.setOutline(outlined, width: tool.width, dash: tool.dash) },
+               annotation: [.outline(outlined, width: tool.width, dash: tool.dash)],
                tool: { $0.outline = outlined })
     }
 
     private func setFill(_ filled: Bool) {
         let tool = editor.style(for: .area)
         change(filled ? "Add Fill" : "Remove Fill",
-               annotation: { $0.setFill(filled, opacity: tool.fillOpacity, color: tool.fillColor) },
+               annotation: [.fill(filled, opacity: tool.fillOpacity, color: tool.fillColor)],
                tool: { $0.fill = filled })
     }
 
@@ -234,14 +231,14 @@ private struct FormatControls: View {
                 alignment: annotation?.textBoxAlignment ?? style.alignment,
                 background: annotation.map { $0.textBoxBackground } ?? style.background,
                 onFont: { font in
-                    change("Change Font", annotation: { $0.setTextBoxFont(font) }, tool: { $0.textFont = font })
+                    change("Change Font", annotation: [.font(font)], tool: { $0.textFont = font })
                 },
                 onAlignment: { alignment in
-                    change("Change Alignment", annotation: { $0.setTextBoxAlignment(alignment) },
+                    change("Change Alignment", annotation: [.alignment(alignment)],
                            tool: { $0.alignment = alignment })
                 },
                 onBackground: { background in
-                    change("Change Background", annotation: { $0.setTextBoxBackground(background) },
+                    change("Change Background", annotation: [.background(background)],
                            tool: { $0.background = background })
                 })
         }
@@ -249,16 +246,16 @@ private struct FormatControls: View {
 
     // MARK: Applying
 
-    private func change(_ actionName: String, annotation update: (PDFAnnotation) -> Void,
+    private func change(_ actionName: String, annotation edits: [AnnotationEdit],
                         tool updateStyle: (inout ToolStyle) -> Void) {
-        editor.applyStyle(to: target, actionName: actionName, annotation: update, tool: updateStyle)
+        editor.applyStyle(to: target, actionName: actionName, annotation: edits, tool: updateStyle)
     }
 }
 
 extension EditorState {
     /// Changes the tool's style and, if there is one, the selected annotation (one undo
     /// step): for the format bar and the toolbar's colour.
-    func applyStyle(to target: FormatTarget, actionName: String, annotation update: (PDFAnnotation) -> Void,
+    func applyStyle(to target: FormatTarget, actionName: String, annotation edits: [AnnotationEdit],
                     tool updateStyle: (inout ToolStyle) -> Void) {
         var updated = style(for: target.styleTool)
         updateStyle(&updated)
@@ -268,14 +265,11 @@ extension EditorState {
         }
         guard let annotation = target.annotation else { return }
         if annotation.isTextBox {
-            styleTextBox(annotation, actionName: actionName, change: update)
+            styleTextBox(annotation, actionName: actionName, edits)
         } else {
             // Both halves of a Replace mark change together.
             for member in [annotation, annotation.textEditPartner].compactMap({ $0 }) {
-                edit(member, actionName: actionName) {
-                    update($0)
-                    $0.applyStoredStyle()
-                }
+                edit(member, actionName: actionName, edits)
             }
         }
     }

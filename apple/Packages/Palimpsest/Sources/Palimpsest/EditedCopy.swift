@@ -206,26 +206,43 @@ extension Document {
         // own page, its links and drawings as they were. Its widgets leave the form.
         let order = plan.enumerated().map { $0.element.page ?? newPages[$0.offset]! }
         if order != originalPages {
-            let root = try pageTreeRoot
-            for pageID in originalPages where !keptPages.contains(pageID.number) {
-                let page = Page(document: self, id: pageID)
-                for annotation in (try? page.annotationIDs) ?? [] {
-                    if object(annotation).dictionaryValue?.name("Subtype") == "Widget" {
-                        try detachFromFieldTree(annotation)
-                    }
-                }
-                if var d = object(pageID).dictionaryValue, d.reference("Parent")?.number != root.number {
-                    for key in inheritableKeys where d[key] == nil {
-                        if let value = try page.inherited(key) { d[key] = value }
-                    }
-                    if d != object(pageID).dictionaryValue { set(pageID, to: .dictionary(d)) }
-                }
-            }
-            try rebuildPageTree(order)
+            try takeOutPages(originalPages.filter { !keptPages.contains($0.number) }, leaving: order)
         }
         let gone = removedAnnotations.filter { !keptAnnotations.contains($0.number) }
         if !gone.isEmpty { unlinkReplies(keptAnnotations.sorted().map(reference(to:)), to: Set(gone.map(\.number))) }
         for id in gone { free(id) }
+    }
+
+    /// Takes the pages at `indexes` out of the document, leaving them in the file as they
+    /// are, outside the page tree, where an undo finds them (even after a save) with
+    /// nothing to write again; their widgets leave the form. (`removePages` frees them: for
+    /// a file written anew.)
+    public func takeOutPages(at indexes: IndexSet) throws {
+        let ids = try pageIDs
+        guard indexes.allSatisfy({ ids.indices.contains($0) }) else {
+            throw PalimpsestError.noSuchPage(indexes.first { !ids.indices.contains($0) } ?? -1)
+        }
+        try takeOutPages(indexes.map { ids[$0] }, leaving: ids.enumerated().filter { !indexes.contains($0.offset) }.map(\.element))
+    }
+
+    private func takeOutPages(_ removed: [ObjectID], leaving order: [ObjectID]) throws {
+        let root = try pageTreeRoot
+        let shared = removed.isEmpty ? [] : Set(order.flatMap { (try? Page(document: self, id: $0).annotationIDs) ?? [] }.map(\.number))
+        for pageID in removed {
+            let page = Page(document: self, id: pageID)
+            for annotation in (try? page.annotationIDs) ?? [] where !shared.contains(annotation.number) {
+                if object(annotation).dictionaryValue?.name("Subtype") == "Widget" {
+                    try detachFromFieldTree(annotation)
+                }
+            }
+            if var d = object(pageID).dictionaryValue, d.reference("Parent")?.number != root.number {
+                for key in inheritableKeys where d[key] == nil {
+                    if let value = try page.inherited(key) { d[key] = value }
+                }
+                if d != object(pageID).dictionaryValue { set(pageID, to: .dictionary(d)) }
+            }
+        }
+        try rebuildPageTree(order)
     }
 
     /// Whether `id` is a page taken out of the page tree by an earlier save (see
@@ -382,7 +399,10 @@ extension Document {
             }
             return nil
         }
-        let newValue = inheritedValue(from: theirs, in: copy).map { importer.importValue($0) }
+        var newValue = inheritedValue(from: theirs, in: copy).map { importer.importValue($0) }
+        if fieldValue("FT", of: ours)?.nameValue == "Ch", let value = newValue {
+            newValue = exportValue(of: value, options: fieldValue("Opt", of: ours).map(resolve)?.arrayValue ?? [])
+        }
         if newValue != inheritedValue(from: ours, in: self) {
             // What else describes the value goes with it (12.7.5): a rich-text value
             // (/RV) is the old text's, and a choice field's selected items (/I) are
@@ -416,6 +436,21 @@ extension Document {
             depth += 1
         }
         return nil
+    }
+
+    /// A choice field's value as the standard has it, the options' export values (12.7.5.4),
+    /// where it gives the texts they're shown as (PDFKit writes those).
+    private func exportValue(of value: PDFObject, options: [PDFObject]) -> PDFObject {
+        let pairs = options.compactMap { option -> (export: PDFObject, text: String)? in
+            guard let pair = resolve(option).arrayValue, pair.count == 2, let text = resolve(pair[1]).textValue else { return nil }
+            return (resolve(pair[0]), text)
+        }
+        func export(_ value: PDFObject) -> PDFObject {
+            guard let text = value.textValue, !pairs.contains(where: { $0.export.textValue == text }) else { return value }
+            return pairs.first { $0.text == text }?.export ?? value
+        }
+        if case .array(let items) = value { return .array(items.map { export(resolve($0)) }) }
+        return export(value)
     }
 
     /// /I for a choice field with `value` (Table 233): the indices, in ascending order, of
