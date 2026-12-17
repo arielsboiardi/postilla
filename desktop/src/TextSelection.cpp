@@ -210,7 +210,7 @@ bool TextSelection::markup(const QString &kind, const QColor &color, qreal opaci
         QPointF a, b;
         if (!spanOnPage(page, &a, &b))
             continue;
-        const QList<QRectF> lines = PdfDocument::joinLines(engine->selectionRects(page, a, b));
+        const QList<QRectF> lines = PdfDocument::joinLines(*engine, page, engine->selectionRects(page, a, b));
         if (lines.isEmpty())
             continue;
         QVariantList list;
@@ -239,7 +239,7 @@ QVariant TextSelection::replaceText(const QColor &color, qreal opacity)
         if (!spanOnPage(page, &a, &b))
             continue;
         QVariantList list;
-        for (const QRectF &line : PdfDocument::joinLines(engine->selectionRects(page, a, b)))
+        for (const QRectF &line : PdfDocument::joinLines(*engine, page, engine->selectionRects(page, a, b)))
             list.append(line);
         if (!list.isEmpty())
             pages.append({page, list});

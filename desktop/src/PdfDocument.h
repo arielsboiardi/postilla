@@ -255,13 +255,15 @@ public:
     Q_INVOKABLE bool setStampColor(int page, int id, const QColor &color);
 
     /// The text between `from` and `to` on `page` (in reading order), as markup lines:
-    /// one rectangle per line. Empty when there's no text between them.
+    /// one { x, y, width, height, direction } per line. Empty when there's no text between them.
     Q_INVOKABLE QVariantList markupLines(int page, QPointF from, QPointF to) const;
     /// Where the page's text starts and ends across the page: { left, right } in points.
     Q_INVOKABLE QVariantMap textEdges(int page) const;
 
     /// Text rectangles joined into one per line, trimmed so lines don't overlap.
     static QList<QRectF> joinLines(QList<QRectF> rects);
+    /// The same for text on `page` of `document`, which may run up or down.
+    static QList<QRectF> joinLines(const MuDocument &document, int page, const QList<QRectF> &rects);
 
     /// Changes between these two calls undo as one step called `name` (a drag, say).
     Q_INVOKABLE void beginChanges(const QString &name);

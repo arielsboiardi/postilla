@@ -1,5 +1,73 @@
 import PDFKit
 
+/// Which way a line of text runs across the page (page space: y up).
+///
+/// Text turned a quarter runs up or down: an axis label in a chart, or every line of a page
+/// shown rotated. Text at another angle counts as the nearest of these, and upside-down or
+/// right-to-left text as `right` (a mark covers the same box).
+enum TextDirection {
+    case right, up, down
+
+    /// `rect` turned so that its text runs right, with the top of the letters up.
+    func upright(_ r: CGRect) -> CGRect {
+        switch self {
+        case .right: r
+        case .up: CGRect(x: r.minY, y: -r.maxX, width: r.height, height: r.width)
+        case .down: CGRect(x: -r.maxY, y: r.minX, width: r.height, height: r.width)
+        }
+    }
+
+    /// Undoes `upright`.
+    func onPage(_ p: CGPoint) -> CGPoint {
+        switch self {
+        case .right: p
+        case .up: CGPoint(x: -p.y, y: p.x)
+        case .down: CGPoint(x: p.y, y: -p.x)
+        }
+    }
+
+    func onPage(_ r: CGRect) -> CGRect {
+        let a = onPage(CGPoint(x: r.minX, y: r.minY)), b = onPage(CGPoint(x: r.maxX, y: r.maxY))
+        return CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
+    }
+
+    /// `onPage` as a transform, to draw a line of text's mark as if it were horizontal.
+    var transform: CGAffineTransform {
+        switch self {
+        case .right: .identity
+        case .up: CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: 0, ty: 0)
+        case .down: CGAffineTransform(a: 0, b: -1, c: 1, d: 0, tx: 0, ty: 0)
+        }
+    }
+}
+
+/// A line of text to mark: its box on the page and which way it runs.
+struct TextLine: Equatable {
+    var rect: CGRect
+    var direction: TextDirection = .right
+
+    /// The box turned so that the text runs right.
+    var upright: CGRect { direction.upright(rect) }
+
+    /// The middles of the line's first and last edges, just inside them.
+    var start: CGPoint { direction.onPage(CGPoint(x: upright.minX + 0.5, y: upright.midY)) }
+    var end: CGPoint { direction.onPage(CGPoint(x: upright.maxX - 0.5, y: upright.midY)) }
+
+    /// The part of the line sure to hit only its own text: its box can reach into the
+    /// lines beside it.
+    var core: CGRect { direction.onPage(upright.insetBy(dx: 0.5, dy: upright.height * 0.3)) }
+
+    /// `change` made to the upright boxes of the lines running each way.
+    static func mapUpright(_ lines: [TextLine], _ change: ([CGRect]) -> [CGRect]) -> [TextLine] {
+        var directions: [TextDirection] = []
+        for line in lines where !directions.contains(line.direction) { directions.append(line.direction) }
+        return directions.flatMap { direction in
+            change(lines.filter { $0.direction == direction }.map(\.upright))
+                .map { TextLine(rect: direction.onPage($0), direction: direction) }
+        }
+    }
+}
+
 /// Where the lines of a text selection are, for highlights, underlines and selection bands.
 ///
 /// Positions come from PDFKit's line pieces (`selectionsByLine`): they're where PDFKit
@@ -17,18 +85,58 @@ import PDFKit
 /// - Some fonts report pieces with no height: they still count for the width of the line
 ///   they sit on, so marks don't stop a few letters short.
 /// - Pieces of the same line are joined, as in `AnnotationFactory.mergeLineRects`.
+///
+/// All of it is worked out with the text turned to run right (see `TextDirection`).
 enum TextLineGeometry {
-    static func lineRects(for selection: PDFSelection, on page: PDFPage) -> [CGRect] {
-        let pieces = selection.selectionsByLine()
+    private typealias Piece = (box: CGRect, letters: Letters)
+
+    /// `assumed` is the way the text runs when there are too few letters to tell.
+    static func lines(for selection: PDFSelection, on page: PDFPage,
+                      assuming assumed: TextDirection? = nil) -> [TextLine] {
+        let pieces: [Piece] = selection.selectionsByLine()
             .filter { $0.pages.contains(page) }
             .map { (piece: $0, box: $0.bounds(for: page)) }
-            .filter { $0.box.width > 0.5 && !$0.box.minX.isNaN && !$0.box.minY.isNaN }
+            .filter { max($0.box.width, $0.box.height) > 0.5 && !$0.box.minX.isNaN && !$0.box.minY.isNaN }
+            .map { ($0.box, Letters(of: $0.piece, on: page, within: $0.box)) }
+
+        // A piece of a letter or two doesn't tell which way it runs: it goes with the
+        // piece before it, or else the first that tells.
+        let sure = pieces.map { $0.letters.count >= 3 ? direction(of: $0) : nil }
+        var current = sure.lazy.compactMap { $0 }.first ?? assumed
+        var groups: [(direction: TextDirection, pieces: [Piece])] = []
+        for (piece, known) in zip(pieces, sure) {
+            current = known ?? current
+            let direction = current ?? direction(of: piece)
+            let upright = (direction.upright(piece.box), piece.letters.upright(direction))
+            if let index = groups.firstIndex(where: { $0.direction == direction }) {
+                groups[index].pieces.append(upright)
+            } else {
+                groups.append((direction, [upright]))
+            }
+        }
+        return groups.flatMap { group in
+            uprightLines(of: group.pieces).map {
+                TextLine(rect: group.direction.onPage($0), direction: group.direction)
+            }
+        }
+    }
+
+    /// Up or down when the piece is taller than wide and its letters follow each other that way.
+    private static func direction(of piece: Piece) -> TextDirection {
+        guard piece.box.height > piece.box.width, let first = piece.letters.first, let last = piece.letters.last
+        else { return .right }
+        let dx = last.midX - first.midX, dy = last.midY - first.midY
+        guard abs(dy) > abs(dx) else { return .right }
+        return dy > 0 ? .up : .down
+    }
+
+    private static func uprightLines(of all: [Piece]) -> [CGRect] {
+        let pieces = all.filter { $0.box.width > 0.5 }
         let typical = typicalHeight(of: pieces.map(\.box.height))
 
         var sized: [CGRect] = []
         var flat: [CGRect] = []
-        for (piece, box) in pieces {
-            let letters = Letters(of: piece, on: page, within: box)
+        for (box, letters) in pieces {
             let trimmed = trim(box, to: letters)
             if box.height <= 0.5 {
                 flat.append(trimmed)
@@ -94,8 +202,24 @@ enum TextLineGeometry {
         /// The first and last non-space letters' boxes.
         var first: CGRect?
         var last: CGRect?
+        /// A sample of the letters' boxes.
+        var sample: [CGRect] = []
+        /// How many characters the piece has (spaces too).
+        var count = 0
         /// The bottom edge most letters share (a few super- or subscripts don't move it).
-        var usualBottom: CGFloat?
+        var usualBottom: CGFloat? {
+            let bottoms = sample.map(\.minY).sorted()
+            return bottoms.isEmpty ? nil : bottoms[bottoms.count / 2]
+        }
+
+        /// The same letters turned to run right.
+        func upright(_ direction: TextDirection) -> Letters {
+            var turned = self
+            turned.first = first.map(direction.upright)
+            turned.last = last.map(direction.upright)
+            turned.sample = sample.map(direction.upright)
+            return turned
+        }
 
         init(of piece: PDFSelection, on page: PDFPage, within box: CGRect) {
             var indices: [Int] = []
@@ -104,6 +228,7 @@ enum TextLineGeometry {
                 guard range.location != NSNotFound, range.length > 0 else { continue }
                 indices.append(contentsOf: range.location..<(range.location + range.length))
             }
+            count = indices.count
             guard !indices.isEmpty else { return }
             let area = box.insetBy(dx: -1, dy: -1)
 
@@ -122,10 +247,7 @@ enum TextLineGeometry {
             last = indices.suffix(ends).reversed().lazy.compactMap(letter).first
 
             let step = max(1, indices.count / 16)
-            let bottoms = stride(from: 0, to: indices.count, by: step)
-                .compactMap { letter(indices[$0])?.minY }
-                .sorted()
-            if !bottoms.isEmpty { usualBottom = bottoms[bottoms.count / 2] }
+            sample = stride(from: 0, to: indices.count, by: step).compactMap { letter(indices[$0]) }
         }
     }
 }

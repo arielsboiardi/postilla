@@ -407,7 +407,12 @@ ListView {
             Item {
                 required property var modelData
                 readonly property var a: pageView.selected
-                readonly property real thickness: Math.max(1, modelData.height / 14 * view.zoom)
+                readonly property bool upright: modelData.direction === "right"
+                readonly property bool underlined: a && (a.kind === "underline" || a.kind === "squiggly")
+                readonly property real thickness: Math.max(1, (upright ? modelData.height : modelData.width) / 14 * view.zoom)
+                /// How far across the line of text it goes, from the top of the letters.
+                readonly property real across: underlined ? (upright ? height : width) - 1.5 * thickness
+                                                          : ((upright ? height : width) - thickness) / 2
                 x: modelData.x * view.zoom
                 y: modelData.y * view.zoom
                 width: modelData.width * view.zoom
@@ -420,10 +425,10 @@ ListView {
                 }
                 Rectangle {
                     visible: a && a.kind !== "highlight"
-                    width: parent.width
-                    height: parent.thickness
-                    y: a && (a.kind === "underline" || a.kind === "squiggly") ? parent.height - 1.5 * height
-                                                                               : (parent.height - height) / 2
+                    width: parent.upright ? parent.width : parent.thickness
+                    height: parent.upright ? parent.thickness : parent.height
+                    x: parent.upright ? 0 : modelData.direction === "up" ? parent.across : parent.width - parent.across - width
+                    y: parent.upright ? parent.across : 0
                     color: a ? a.color : "transparent"
                     opacity: a ? a.opacity : 1
                 }
@@ -434,7 +439,7 @@ ListView {
                                         ? view.markupEnds(pageView.shown) : null
             visible: ends !== null
             isStart: true
-            line: ends ? view.scaled(ends.start) : Qt.rect(0, 0, 0, 0)
+            end: ends ? view.rangeEnd(ends.start, true) : null
             color: pageView.selected ? pageView.selected.color : "black"
         }
         RangeHandle {
@@ -442,7 +447,7 @@ ListView {
                                         ? view.markupEnds(pageView.shown) : null
             visible: ends !== null
             isStart: false
-            line: ends ? view.scaled(ends.end) : Qt.rect(0, 0, 0, 0)
+            end: ends ? view.rangeEnd(ends.end, false) : null
             color: pageView.selected ? pageView.selected.color : "black"
         }
 
@@ -795,8 +800,9 @@ ListView {
                     if (handle)
                         return handle.cursor
                 }
-                if (selected && view.isMarkup(selected) && view.markupEndAt(selected, x, y))
-                    return Qt.SizeHorCursor
+                const end = selected && view.isMarkup(selected) ? view.markupEndAt(selected, x, y) : ""
+                if (end)
+                    return view.rangeCursor(selected, end)
                 if (view.tool === "select" && overLink < 0) {
                     const hit = view.annotationAt(pageView.annotations, x, y)
                     if (hit)
@@ -809,7 +815,7 @@ ListView {
                 drag = Object.assign({ mode: mode, item: item, start: Qt.point(x, y), began: false,
                                        target: null, applied: Qt.point(0, 0) }, extra || {})
                 dragCursor = mode === "move" || mode === "point" ? Qt.ClosedHandCursor
-                           : mode === "range" ? Qt.SizeHorCursor : extra.handle.cursor
+                           : mode === "range" ? view.rangeCursor(item, extra.end) : extra.handle.cursor
             }
 
             function updateDrag(x, y) {
@@ -1018,9 +1024,9 @@ ListView {
                     if (end) {
                         // Re-marked from just inside the other end to the pointer.
                         const ends = view.markupEnds(selected)
-                        const anchor = end === "start"
-                            ? Qt.point(ends.end.x + ends.end.width - 0.5, ends.end.y + ends.end.height / 2)
-                            : Qt.point(ends.start.x + 0.5, ends.start.y + ends.start.height / 2)
+                        const other = end === "start" ? view.rangeEnd(ends.end, false) : view.rangeEnd(ends.start, true)
+                        const anchor = Qt.point((other.top.x + other.bottom.x + other.inward.x) / 2,
+                                                (other.top.y + other.bottom.y + other.inward.y) / 2)
                         view.selection.clear()
                         startDrag("range", selected, x, y, { end: end, anchor: anchor })
                         return
@@ -1424,33 +1430,45 @@ ListView {
 
     // One end of a mark's text: a line the height of the line of text, with a small
     // triangle outside it pointing into the mark: above at the start, below at the end.
-    // In a darker shade of the mark's colour.
+    // It turns with the text. In a darker shade of the mark's colour.
     component RangeHandle: Shape {
         id: handle
-        /// The line it ends, in the page item's pixels.
-        property rect line
+        /// Where it goes, as rangeEnd() gives it, or null.
+        property var end: null
         property bool isStart
         property color color
         readonly property color shade: Qt.rgba(color.r * 0.7, color.g * 0.7, color.b * 0.7, 1)
-        readonly property real hx: isStart ? line.x : line.x + line.width
-        readonly property real base: isStart ? hx - 1 : hx + 1
-        readonly property real triangleTop: isStart ? line.y - 7 : line.y + line.height
-        readonly property real tip: isStart ? base + 6 : base - 6
+        /// The end of the bar the triangle is at, and how far it rises from there.
+        readonly property string corner: isStart ? "top" : "bottom"
+        readonly property real beyond: isStart ? 7 : -7
+
+        /// In the page item's pixels: from the top or bottom of the letters, `along` the
+        /// text into the mark and `rise` towards the top of the letters.
+        function at(corner, along, rise) {
+            if (!end)
+                return Qt.point(0, 0)
+            const p = end[corner]
+            return Qt.point(p.x * view.zoom + end.inward.x * along + end.up.x * rise,
+                            p.y * view.zoom + end.inward.y * along + end.up.y * rise)
+        }
 
         anchors.fill: parent
         preferredRendererType: Shape.CurveRenderer
         ShapePath {
             fillColor: handle.shade
             strokeColor: "transparent"
-            PathRectangle { x: handle.hx - 1; y: handle.line.y; width: 2; height: handle.line.height }
+            PathPolyline {
+                path: [handle.at("top", -1, 0), handle.at("top", 1, 0), handle.at("bottom", 1, 0),
+                       handle.at("bottom", -1, 0), handle.at("top", -1, 0)]
+            }
         }
         ShapePath {
             fillColor: handle.shade
             strokeColor: "transparent"
-            startX: handle.base; startY: handle.triangleTop
-            PathLine { x: handle.tip; y: handle.triangleTop + 3.5 }
-            PathLine { x: handle.base; y: handle.triangleTop + 7 }
-            PathLine { x: handle.base; y: handle.triangleTop }
+            PathPolyline {
+                path: [handle.at(handle.corner, -1, 0), handle.at(handle.corner, 5, handle.beyond / 2),
+                       handle.at(handle.corner, -1, handle.beyond), handle.at(handle.corner, -1, 0)]
+            }
         }
     }
 
@@ -1705,9 +1723,6 @@ ListView {
         return Math.abs(a.r - b.r) < 0.01 && Math.abs(a.g - b.g) < 0.01 && Math.abs(a.b - b.b) < 0.01
     }
 
-    /// A page rectangle in the page item's pixels.
-    function scaled(r) { return Qt.rect(r.x * zoom, r.y * zoom, r.width * zoom, r.height * zoom) }
-
     function inside(r, x, y, reach) {
         return x >= r.x - reach && x <= r.x + r.width + reach && y >= r.y - reach && y <= r.y + r.height + reach
     }
@@ -1800,10 +1815,38 @@ ListView {
         return Qt.rect(left, top, right - left, bottom - top)
     }
 
+    /// Where the handle at one end of `line` goes, in page points: { top, bottom } of the
+    /// letters there, { inward } one point into the mark and { up } one to their top.
+    function rangeEnd(line, atStart) {
+        const left = line.x, right = line.x + line.width, top = line.y, bottom = line.y + line.height
+        const s = atStart ? 1 : -1
+        if (line.direction === "up") {
+            const y = atStart ? bottom : top
+            return { top: Qt.point(left, y), bottom: Qt.point(right, y), inward: Qt.point(0, -s), up: Qt.point(-1, 0) }
+        }
+        if (line.direction === "down") {
+            const y = atStart ? top : bottom
+            return { top: Qt.point(right, y), bottom: Qt.point(left, y), inward: Qt.point(0, s), up: Qt.point(1, 0) }
+        }
+        const x = atStart ? left : right
+        return { top: Qt.point(x, top), bottom: Qt.point(x, bottom), inward: Qt.point(s, 0), up: Qt.point(0, -1) }
+    }
+
+    /// The cursor over a handle of mark `a`, which moves the way the text runs.
+    function rangeCursor(a, end) {
+        const ends = markupEnds(a)
+        const direction = (end === "start" ? ends.start : ends.end).direction
+        return direction === "up" || direction === "down" ? Qt.SizeVerCursor : Qt.SizeHorCursor
+    }
+
     /// A mark's first and last lines: { start, end }.
     function markupEnds(a) {
         const lines = a.lines.length > 0 ? a.lines.slice() : [Qt.rect(a.x, a.y, a.width, a.height)]
-        lines.sort((p, q) => Math.abs(p.y - q.y) > 2 ? p.y - q.y : p.x - q.x)
+        // Down the page, then along the line; turned with the text.
+        const direction = lines[0].direction
+        const down = l => direction === "up" ? l.x : direction === "down" ? -(l.x + l.width) : l.y
+        const along = l => direction === "up" ? -(l.y + l.height) : direction === "down" ? l.y : l.x
+        lines.sort((p, q) => Math.abs(down(p) - down(q)) > 2 ? down(p) - down(q) : along(p) - along(q))
         return { start: lines[0], end: lines[lines.length - 1] }
     }
 
@@ -1815,11 +1858,13 @@ ListView {
         const triangle = 9 / zoom
         const slack = 3 / zoom
         const near = (line, atStart) => {
-            const top = line.y - (atStart ? triangle : slack)
-            const bottom = line.y + line.height + (atStart ? slack : triangle)
-            if (y < top || y > bottom)
+            const end = rangeEnd(line, atStart)
+            const dx = x - end.bottom.x, dy = y - end.bottom.y
+            const rise = dx * end.up.x + dy * end.up.y
+            const height = Math.abs(end.top.x - end.bottom.x) + Math.abs(end.top.y - end.bottom.y)
+            if (rise < -(atStart ? slack : triangle) || rise > height + (atStart ? triangle : slack))
                 return -1
-            const d = Math.abs(x - (atStart ? line.x : line.x + line.width))
+            const d = Math.abs(dx * end.inward.x + dy * end.inward.y)
             return d <= reach ? d : -1
         }
         const start = near(ends.start, true)

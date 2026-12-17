@@ -68,7 +68,7 @@ enum MarkupDrawing {
     static func draw(_ annotation: PDFAnnotation, in context: CGContext) -> Bool {
         switch annotation.subtypeName {
         case "Squiggly":
-            drawSquiggly(annotation.lineRects, color: annotation.color, context: context)
+            drawSquiggly(annotation.textLines, color: annotation.color, context: context)
         case "Caret":
             let bounds = annotation.page.map { AnnotationFactory.displayBounds(of: annotation, on: $0) }
             drawCaret(in: bounds ?? annotation.bounds, color: annotation.caretColor, context: context)
@@ -79,13 +79,17 @@ enum MarkupDrawing {
     }
 
     /// A wavy line along the bottom of each marked line (page space).
-    static func drawSquiggly(_ lines: [CGRect], color: PlatformColor, context: CGContext) {
+    static func drawSquiggly(_ lines: [TextLine], color: PlatformColor, context: CGContext) {
         context.saveGState()
         defer { context.restoreGState() }
         context.setStrokeColor(color.cgColor)
         context.setLineCap(.round)
         context.setLineJoin(.round)
-        for line in lines where line.width > 0 && line.height > 0 {
+        for textLine in lines where textLine.rect.width > 0 && textLine.rect.height > 0 {
+            context.saveGState()
+            defer { context.restoreGState() }
+            context.concatenate(textLine.direction.transform)
+            let line = textLine.upright
             let width = max(0.5, line.height * 0.07)
             let amplitude = max(0.7, line.height * 0.07)
             // A whole number of waves, about a third of the line's height each.

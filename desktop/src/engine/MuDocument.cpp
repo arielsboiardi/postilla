@@ -1186,6 +1186,41 @@ QList<MuDocument::TextLine> MuDocument::textLines(int index) const
     return lines;
 }
 
+MuDocument::TextDirection MuDocument::textDirection(int index, QRectF line) const
+{
+    QMutexLocker lock(&m_textMutex);
+    fz_context *ctx = MuContext::forThisThread();
+    auto *text = static_cast<fz_stext_page *>(textPage(ctx, index));
+    if (!text)
+        return TextDirection::Right;
+    // As the line of text that covers most of the box runs.
+    const QPointF o = origin(index);
+    const QRectF box = line.translated(o);
+    qreal most = 0;
+    fz_point dir = fz_make_point(1, 0);
+    for (fz_stext_block *block = text->first_block; block; block = block->next) {
+        if (block->type != FZ_STEXT_BLOCK_TEXT)
+            continue;
+        for (fz_stext_line *l = block->u.t.first_line; l; l = l->next) {
+            const QRectF both = box & QRectF(QPointF(l->bbox.x0, l->bbox.y0), QPointF(l->bbox.x1, l->bbox.y1));
+            if (both.width() * both.height() > most) {
+                most = both.width() * both.height();
+                dir = l->dir;
+            }
+        }
+    }
+    if (std::abs(dir.y) <= std::abs(dir.x))
+        return TextDirection::Right;
+    return dir.y < 0 ? TextDirection::Up : TextDirection::Down;
+}
+
+QRectF MuDocument::lineCore(int index, QRectF r, qreal inset) const
+{
+    if (textDirection(index, r) == TextDirection::Right)
+        return QRectF(r.x() + inset, r.y() + r.height() * 0.3, r.width() - 2 * inset, r.height() * 0.4);
+    return QRectF(r.x() + r.width() * 0.3, r.y() + inset, r.width() * 0.4, r.height() - 2 * inset);
+}
+
 QString MuDocument::textInRect(int index, QRectF rect) const
 {
     QMutexLocker lock(&m_textMutex);
@@ -1295,6 +1330,24 @@ fz_rect fzRect(QRectF r, QPointF o)
 {
     return fz_make_rect(float(r.left() + o.x()), float(r.top() + o.y()),
                         float(r.right() + o.x()), float(r.bottom() + o.y()));
+}
+
+/// A marked line's corners as its text reads: upper left is where the line starts, at the
+/// top of its letters. A highlight's drawing rounds the ends of the line and an underline
+/// goes along the lower edge, so corners in page order made a bow tie of a highlight on
+/// text running up the page.
+fz_quad lineQuad(const MuDocument &document, int index, const QRectF &line, QPointF o)
+{
+    const fz_rect r = fzRect(line, o);
+    const fz_point topLeft = fz_make_point(r.x0, r.y0), topRight = fz_make_point(r.x1, r.y0);
+    const fz_point bottomLeft = fz_make_point(r.x0, r.y1), bottomRight = fz_make_point(r.x1, r.y1);
+    // ul, ur, ll, lr
+    switch (document.textDirection(index, line)) {
+    case MuDocument::TextDirection::Up: return {bottomLeft, topLeft, bottomRight, topRight};
+    case MuDocument::TextDirection::Down: return {topRight, bottomRight, topLeft, bottomLeft};
+    case MuDocument::TextDirection::Right: break;
+    }
+    return {topLeft, topRight, bottomLeft, bottomRight};
 }
 
 /// The annotation with PDF object number `id` on `page`, or nullptr (borrowed).
@@ -2686,6 +2739,10 @@ QList<MuDocument::Annotation> MuDocument::annotations(int index) const
             for (const fz_quad &q : quads) {
                 const fz_rect r = fz_rect_from_quad(q);
                 item.lines.append(QRectF(r.x0 - o.x(), r.y0 - o.y(), r.x1 - r.x0, r.y1 - r.y0));
+                // Along the top of the letters, from the start of the line to its end.
+                const float dx = q.ur.x - q.ul.x, dy = q.ur.y - q.ul.y;
+                item.directions.append(std::abs(dy) <= std::abs(dx) ? TextDirection::Right
+                                       : dy < 0 ? TextDirection::Up : TextDirection::Down);
             }
 
             for (int s = 0; s < strokeCount; ++s) {
@@ -2936,7 +2993,7 @@ int MuDocument::addMarkup(int index, AnnotationKind kind, const QList<QRectF> &l
     const QPointF o = origin(index);
     std::vector<fz_quad> quads;
     for (const QRectF &line : lines)
-        quads.push_back(fz_quad_from_rect(fzRect(line, o)));
+        quads.push_back(lineQuad(*this, index, line, o));
     const Rgb rgb = rgbOf(color);
 
     int id = 0;
@@ -2995,7 +3052,7 @@ int MuDocument::replaceText(int index, const QList<QRectF> &lines, const QColor 
     const QPointF o = origin(index);
     std::vector<fz_quad> quads;
     for (const QRectF &line : lines)
-        quads.push_back(fz_quad_from_rect(fzRect(line, o)));
+        quads.push_back(lineQuad(*this, index, line, o));
     const fz_rect caret = fzRect(replaceCaretRect(index, lines), o);
     const Rgb rgb = rgbOf(color);
     const QByteArray name = QUuid::createUuid().toString(QUuid::WithoutBraces).toUpper().toUtf8();
@@ -3476,7 +3533,7 @@ bool MuDocument::setMarkupLines(int index, int id, const QList<QRectF> &lines, c
     const QPointF o = origin(index);
     std::vector<fz_quad> quads;
     for (const QRectF &line : lines)
-        quads.push_back(fz_quad_from_rect(fzRect(line, o)));
+        quads.push_back(lineQuad(*this, index, line, o));
     // A Replace's caret follows the end of its strikeout (in the same undo step).
     const fz_rect caret = fzRect(replaceCaretRect(index, lines), o);
     return editAnnotation(index, id, name, [&](fz_context *ctx, pdf_annot *annot) {

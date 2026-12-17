@@ -15,34 +15,38 @@ enum AnnotationFactory {
         var result: [(PDFPage, PDFAnnotation)] = []
 
         for page in selection.pages {
-            let rects = TextLineGeometry.lineRects(for: selection, on: page)
-            guard let first = rects.first else { continue }
+            let lines = TextLineGeometry.lines(for: selection, on: page)
+            guard let first = lines.first else { continue }
 
-            let annotation = PDFAnnotation(bounds: first, forType: subtype, withProperties: nil)
+            let annotation = PDFAnnotation(bounds: first.rect, forType: subtype, withProperties: nil)
             annotation.color = color
-            setLines(rects, of: annotation)
+            setLines(lines, of: annotation)
             annotation.modificationDate = Date()
             result.append((page, annotation))
         }
         return result
     }
 
-    /// Makes a text markup cover `rects` (one per line, page coordinates, in reading
-    /// order): its bounds enclose them and its quad points trace them.
-    static func setLines(_ rects: [CGRect], of annotation: PDFAnnotation) {
-        guard let first = rects.first else { return }
-        let bounds = rects.dropFirst().reduce(first) { $0.union($1) }
+    /// Makes a text markup cover `lines` (page coordinates, in reading order): its bounds
+    /// enclose them and its quad points trace them.
+    static func setLines(_ lines: [TextLine], of annotation: PDFAnnotation) {
+        guard let first = lines.first else { return }
+        let bounds = lines.dropFirst().reduce(first.rect) { $0.union($1.rect) }
         annotation.bounds = bounds
         // Quad points are relative to the annotation's origin, four per line:
-        // upper-left, upper-right, lower-left, lower-right.
-        annotation.quadrilateralPoints = rects.flatMap { r -> [NSValue] in
-            let r = r.offsetBy(dx: -bounds.minX, dy: -bounds.minY)
+        // upper-left, upper-right, lower-left, lower-right, as the text reads. The order
+        // matters: a highlight's drawing (PDFKit's, saved for other readers, or Acrobat's own)
+        // rounds the ends of the line, which on the long sides of text running up the page
+        // made a bow tie, and underlines go along the lower edge.
+        annotation.quadrilateralPoints = lines.flatMap { line -> [NSValue] in
+            let r = line.upright
             return [
-                NSValue(pdfPoint: CGPoint(x: r.minX, y: r.maxY)),
-                NSValue(pdfPoint: CGPoint(x: r.maxX, y: r.maxY)),
-                NSValue(pdfPoint: CGPoint(x: r.minX, y: r.minY)),
-                NSValue(pdfPoint: CGPoint(x: r.maxX, y: r.minY)),
-            ]
+                CGPoint(x: r.minX, y: r.maxY), CGPoint(x: r.maxX, y: r.maxY),
+                CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.maxX, y: r.minY),
+            ].map {
+                let p = line.direction.onPage($0)
+                return NSValue(pdfPoint: CGPoint(x: p.x - bounds.minX, y: p.y - bounds.minY))
+            }
         }
     }
 
@@ -54,9 +58,11 @@ enum AnnotationFactory {
               existing.replacingCaret == nil,
               sameColor(existing.color, new.color), abs(existing.opacity - new.opacity) < 0.01
         else { return false }
-        let newLines = new.lineRects
-        return existing.lineRects.contains { line in
-            newLines.contains { other in
+        let newLines = new.textLines
+        return existing.lineRects.contains { rect in
+            newLines.contains { newLine in
+                // Both as the new text runs: older marks don't say which way theirs does.
+                let line = newLine.direction.upright(rect), other = newLine.upright
                 let overlap = min(line.maxY, other.maxY) - max(line.minY, other.minY)
                 let sameLine = overlap > 0.5 * min(line.height, other.height)
                 let gap = max(line.minX, other.minX) - min(line.maxX, other.maxX)

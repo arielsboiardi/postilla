@@ -59,9 +59,8 @@ QString markedText(const MuDocument &document, int page, const QList<QRectF> &li
 {
     QStringList parts;
     for (const QRectF &r : lines) {
-        const qreal inset = std::min<qreal>(1, r.width() / 4);
-        const QRectF middle(r.x() + inset, r.y() + r.height() * 0.3, r.width() - 2 * inset, r.height() * 0.4);
-        const QString part = document.textInRect(page, middle).simplified();
+        const qreal inset = std::min<qreal>(1, std::max(r.width(), r.height()) / 4);
+        const QString part = document.textInRect(page, document.lineCore(page, r, inset)).simplified();
         if (!part.isEmpty())
             parts << part;
     }

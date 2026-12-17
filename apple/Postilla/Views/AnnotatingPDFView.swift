@@ -703,50 +703,36 @@ final class AnnotatingPDFView: PDFView {
     /// The range handle of the selected text markup under a point (view coordinates):
     /// a bar at the start of its first line or the end of its last.
     func markupEnd(at viewPoint: CGPoint) -> MarkupEnd? {
+        rangeEnd(at: viewPoint).map { $0.isStart ? .start : .end }
+    }
+
+    private func rangeEnd(at viewPoint: CGPoint) -> RangeEnd? {
         guard let annotation = editor?.selectedAnnotation, annotation.isTextMarkup,
               let page = annotation.page else { return nil }
-        let lines = annotation.lineRects
+        let lines = annotation.textLines
         guard let first = lines.first, let last = lines.last else { return nil }
-        let reach: CGFloat = 7 // view points
-        // The handle's triangle sits outside the line: above it at the start, below at
-        // the end (view space has y up on the Mac and down on iOS).
-        let triangle = RangeHandleMetrics.triangleHeight + 2
-        func distance(to x: CGFloat, along line: CGRect, start: Bool) -> CGFloat? {
-            let r = convert(line, from: page)
-            #if os(macOS)
-            let yUp = !isFlipped
-            #else
-            let yUp = false
-            #endif
-            // Above the text is higher y when y points up; the start's triangle is above.
-            let triangleAtHighY = start == yUp
-            let low = r.minY - (triangleAtHighY ? 3 : triangle)
-            let high = r.maxY + (triangleAtHighY ? triangle : 3)
-            guard viewPoint.y >= low, viewPoint.y <= high else { return nil }
-            let d = abs(viewPoint.x - convert(CGPoint(x: x, y: line.midY), from: page).x)
-            return d <= reach ? d : nil
-        }
-        let start = distance(to: first.minX, along: first, start: true)
-        let end = distance(to: last.maxX, along: last, start: false)
-        switch (start, end) {
-        case let (s?, e?): return s < e ? .start : .end
-        case (_?, nil): return .start
-        case (nil, _?): return .end
-        default: return nil
-        }
+        let place = { (p: CGPoint) in self.convert(p, from: page) }
+        return [RangeEnd(of: first, isStart: true, place: place), RangeEnd(of: last, isStart: false, place: place)]
+            .compactMap { end in end.distance(to: viewPoint).map { (end: end, distance: $0) } }
+            .min { $0.distance < $1.distance }?.end
     }
+
+    #if os(macOS)
+    /// The cursor over a range handle, which moves the way the text runs.
+    private func rangeCursor(at viewPoint: CGPoint) -> NSCursor? {
+        rangeEnd(at: viewPoint).map { $0.movesVertically ? .resizeUpDown : .resizeLeftRight }
+    }
+    #endif
 
     /// Starts moving one end of the selected text markup if the press is on its handle.
     func beginRangeEdit(at viewPoint: CGPoint) -> Bool {
         guard let end = markupEnd(at: viewPoint), let editor,
               let annotation = editor.selectedAnnotation, let page = annotation.page,
-              let first = annotation.lineRects.first, let last = annotation.lineRects.last else { return false }
+              let first = annotation.textLines.first, let last = annotation.textLines.last else { return false }
         editor.noteEditingAnnotation = nil
         clearSelection()
         // Just inside the other end, so its first or last character stays marked.
-        let anchor = end == .start
-            ? CGPoint(x: last.maxX - 0.5, y: last.midY)
-            : CGPoint(x: first.minX + 0.5, y: first.midY)
+        let anchor = end == .start ? last.end : first.start
         rangeEdit = (annotation, page, end, anchor)
         rangeCaret = annotation.replacingCaret.map { ($0, $0.bounds) }
         editor.beginLiveEdit(annotation)
@@ -766,9 +752,11 @@ final class AnnotatingPDFView: PDFView {
             : edit.page.selection(from: edit.anchor, to: point)
         guard let selection,
               !(selection.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return true }
-        let rects = TextLineGeometry.lineRects(for: selection, on: edit.page)
-        guard !rects.isEmpty else { return true }
-        editor.liveEdit(edit.annotation) { AnnotationFactory.setLines(rects, of: $0) }
+        // Down to a letter or two, the text runs as it did.
+        let lines = TextLineGeometry.lines(for: selection, on: edit.page,
+                                           assuming: edit.annotation.textLines.first?.direction)
+        guard !lines.isEmpty else { return true }
+        editor.liveEdit(edit.annotation) { AnnotationFactory.setLines(lines, of: $0) }
         if let caret = rangeCaret?.caret,
            let bounds = AnnotationFactory.replaceCaretBounds(after: edit.annotation, on: edit.page) {
             caret.bounds = bounds
@@ -1426,14 +1414,14 @@ final class AnnotatingPDFView: PDFView {
                 (userAnnotation(at: point)?.isStamp == true ? NSCursor.openHand : NSCursor.crosshair).set()
             }
         case .highlight, .underline, .strikeOut, .insertText:
-            (markupEnd(at: point) != nil ? NSCursor.resizeLeftRight : NSCursor.iBeam).set()
+            (rangeCursor(at: point) ?? NSCursor.iBeam).set()
         case .select:
             if let handle = resizeHandle(at: point) {
                 handle.cursor.set()
             } else if isOverLineHandle(point) {
                 NSCursor.openHand.set()
-            } else if markupEnd(at: point) != nil {
-                NSCursor.resizeLeftRight.set()
+            } else if let cursor = rangeCursor(at: point) {
+                cursor.set()
             } else if isOverLink(point) {
                 NSCursor.pointingHand.set()
             } else if let annotation = userAnnotation(at: point) {
@@ -1848,11 +1836,6 @@ final class MenuAction: NSObject {
     }
 }
 #endif
-
-/// Sizes of the range handles drawn by `CanvasOverlay`, which hit-testing needs too.
-enum RangeHandleMetrics {
-    static let triangleHeight: CGFloat = 7
-}
 
 /// The markups a context menu offers for selected text.
 private enum SelectionMarkup: CaseIterable {

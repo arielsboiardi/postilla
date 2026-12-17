@@ -737,10 +737,11 @@ final class EditorState: ObservableObject {
         if let annotation = selectedAnnotation, let page = annotation.page {
             annotationFrame = view.swiftUIRect(fromPage: annotation.bounds, on: page)
             // Handles at the start and end of selected text markup, to change its range.
-            let lines = annotation.lineRects
+            let lines = annotation.textLines
             if annotation.isTextMarkup, let first = lines.first, let last = lines.last {
-                markupEnds = MarkupEnds(start: view.swiftUIRect(fromPage: first, on: page),
-                                        end: view.swiftUIRect(fromPage: last, on: page))
+                let place = { (p: CGPoint) in view.swiftUIRect(fromPage: CGRect(origin: p, size: .zero), on: page).origin }
+                markupEnds = MarkupEnds(start: RangeEnd(of: first, isStart: true, place: place),
+                                        end: RangeEnd(of: last, isStart: false, place: place))
             }
         }
         overlay.updateMarkupEnds(markupEnds)
@@ -750,8 +751,9 @@ final class EditorState: ObservableObject {
         if let selection = view.currentSelection,
            !(selection.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             for page in selection.pages {
-                let rects = AnnotationFactory.selectionBands(TextLineGeometry.lineRects(for: selection, on: page))
-                lines += rects.map { view.swiftUIRect(fromPage: $0, on: page) }
+                let rects = TextLine.mapUpright(TextLineGeometry.lines(for: selection, on: page),
+                                                AnnotationFactory.selectionBands)
+                lines += rects.map { view.swiftUIRect(fromPage: $0.rect, on: page) }
             }
         }
 
@@ -923,16 +925,18 @@ final class EditorState: ObservableObject {
             // The new text plus every line of the marks it joins, as one selection.
             let combined = selection.copy() as! PDFSelection
             for existing in joining {
-                for line in existing.lineRects {
-                    if let piece = page.selection(for: line.insetBy(dx: 0.5, dy: line.height * 0.3)) {
+                for rect in existing.lineRects {
+                    // Running as the new text does: older marks don't say which way theirs does.
+                    let line = TextLine(rect: rect, direction: annotation.textLines[0].direction)
+                    if let piece = page.selection(for: line.core) {
                         combined.add(piece)
                     }
                 }
             }
-            let rects = TextLineGeometry.lineRects(for: combined, on: page)
+            let lines = TextLineGeometry.lines(for: combined, on: page)
             let notes = joining.map { note(of: $0) }.filter { !$0.isEmpty }
             edit(keeper, actionName: actionName) {
-                AnnotationFactory.setLines(rects, of: $0)
+                AnnotationFactory.setLines(lines, of: $0)
                 $0.contents = notes.isEmpty ? nil : notes.joined(separator: "\n\n")
             }
             let others = joining.dropFirst().map { (page, $0) }
@@ -1500,9 +1504,10 @@ final class EditorState: ObservableObject {
         if annotation.isTextMarkup {
             // Read each marked line separately, so text outside the marked
             // part of the first and last lines isn't included.
-            return annotation.lineRects
-                .compactMap { rect -> String? in
-                    let inset = rect.insetBy(dx: 0, dy: rect.height * 0.25)
+            return annotation.textLines
+                .compactMap { line -> String? in
+                    let upright = line.upright
+                    let inset = line.direction.onPage(upright.insetBy(dx: 0, dy: upright.height * 0.25))
                     return page.selection(for: inset)?.string?
                         .trimmingCharacters(in: .whitespacesAndNewlines)
                 }
@@ -1651,10 +1656,74 @@ final class OverlayState: ObservableObject {
     }
 }
 
-/// The first and last marked line of selected text markup (overlay coordinates).
+/// The two ends of selected text markup (overlay coordinates).
 struct MarkupEnds: Equatable {
-    let start: CGRect
-    let end: CGRect
+    let start: RangeEnd
+    let end: RangeEnd
+}
+
+/// One end of a mark's text, as seen: where its range handle goes. A bar across the line of
+/// text, and a triangle beyond it pointing into the mark: past the top of the letters at the
+/// start, past their bottom at the end. It turns with the text (and with the page).
+struct RangeEnd: Equatable {
+    /// The bar's ends, at the top and the bottom of the letters.
+    let top: CGPoint
+    let bottom: CGPoint
+    let isStart: Bool
+    /// One point into the mark, along the text.
+    let inward: CGVector
+
+    static let triangleHeight: CGFloat = 7
+
+    /// `place` takes a point on the page to where the handle is drawn or clicked.
+    init(of line: TextLine, isStart: Bool, place: (CGPoint) -> CGPoint) {
+        let r = line.upright
+        let x = isStart ? r.minX : r.maxX, other = isStart ? r.maxX : r.minX
+        top = place(line.direction.onPage(CGPoint(x: x, y: r.maxY)))
+        bottom = place(line.direction.onPage(CGPoint(x: x, y: r.minY)))
+        self.isStart = isStart
+        let across = place(line.direction.onPage(CGPoint(x: other, y: r.maxY)))
+        inward = Self.unit(from: top, to: across)
+    }
+
+    /// One point from the bottom of the letters towards their top.
+    private var up: CGVector { Self.unit(from: bottom, to: top) }
+
+    /// Whether the text runs up or down as seen, so the handle moves that way.
+    var movesVertically: Bool { abs(inward.dy) > abs(inward.dx) }
+
+    /// The bar and the triangle, to fill.
+    var path: Path {
+        let bar: CGFloat = 1 // half its thickness
+        let reach: CGFloat = 6, height = Self.triangleHeight
+        /// `along` the text into the mark and `rise` towards the top of the letters, from `p`.
+        func point(_ p: CGPoint, _ along: CGFloat, _ rise: CGFloat) -> CGPoint {
+            CGPoint(x: p.x + inward.dx * along + up.dx * rise, y: p.y + inward.dy * along + up.dy * rise)
+        }
+        return Path { path in
+            path.addLines([point(top, -bar, 0), point(top, bar, 0), point(bottom, bar, 0), point(bottom, -bar, 0)])
+            path.closeSubpath()
+            // Its straight side continues the bar.
+            let (corner, beyond) = isStart ? (top, height) : (bottom, -height)
+            path.addLines([point(corner, -bar, 0), point(corner, reach - bar, beyond / 2), point(corner, -bar, beyond)])
+            path.closeSubpath()
+        }
+    }
+
+    /// How far `p` is from the bar, when it's on the handle.
+    func distance(to p: CGPoint) -> CGFloat? {
+        let dx = p.x - bottom.x, dy = p.y - bottom.y
+        let rise = dx * up.dx + dy * up.dy, length = hypot(top.x - bottom.x, top.y - bottom.y)
+        let triangle = Self.triangleHeight + 2, slack: CGFloat = 3
+        guard rise >= -(isStart ? slack : triangle), rise <= length + (isStart ? triangle : slack) else { return nil }
+        let along = abs(dx * inward.dx + dy * inward.dy)
+        return along <= 7 ? along : nil
+    }
+
+    private static func unit(from a: CGPoint, to b: CGPoint) -> CGVector {
+        let length = max(hypot(b.x - a.x, b.y - a.y), .leastNonzeroMagnitude)
+        return CGVector(dx: (b.x - a.x) / length, dy: (b.y - a.y) / length)
+    }
 }
 
 /// Handles on the points of a Line (overlay coordinates).
