@@ -2739,6 +2739,10 @@ QList<MuDocument::Annotation> MuDocument::annotations(int index) const
             for (const fz_quad &q : quads) {
                 const fz_rect r = fz_rect_from_quad(q);
                 item.lines.append(QRectF(r.x0 - o.x(), r.y0 - o.y(), r.x1 - r.x0, r.y1 - r.y0));
+                // Along the top of the letters, from the start of the line to its end.
+                const float dx = q.ur.x - q.ul.x, dy = q.ur.y - q.ul.y;
+                item.directions.append(std::abs(dy) <= std::abs(dx) ? TextDirection::Right
+                                       : dy < 0 ? TextDirection::Up : TextDirection::Down);
             }
 
             for (int s = 0; s < strokeCount; ++s) {

@@ -90,7 +90,9 @@ struct TextLine: Equatable {
 enum TextLineGeometry {
     private typealias Piece = (box: CGRect, letters: Letters)
 
-    static func lines(for selection: PDFSelection, on page: PDFPage) -> [TextLine] {
+    /// `assumed` is the way the text runs when there are too few letters to tell.
+    static func lines(for selection: PDFSelection, on page: PDFPage,
+                      assuming assumed: TextDirection? = nil) -> [TextLine] {
         let pieces: [Piece] = selection.selectionsByLine()
             .filter { $0.pages.contains(page) }
             .map { (piece: $0, box: $0.bounds(for: page)) }
@@ -100,7 +102,7 @@ enum TextLineGeometry {
         // A piece of a letter or two doesn't tell which way it runs: it goes with the
         // piece before it, or else the first that tells.
         let sure = pieces.map { $0.letters.count >= 3 ? direction(of: $0) : nil }
-        var current = sure.lazy.compactMap { $0 }.first
+        var current = sure.lazy.compactMap { $0 }.first ?? assumed
         var groups: [(direction: TextDirection, pieces: [Piece])] = []
         for (piece, known) in zip(pieces, sure) {
             current = known ?? current

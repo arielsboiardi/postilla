@@ -482,6 +482,16 @@ QVariantMap rectMap(const QRectF &r)
             {QStringLiteral("width"), r.width()}, {QStringLiteral("height"), r.height()}};
 }
 
+/// A line of marked text for QML: its rect, and which way it runs ("right", "up", "down").
+QVariantMap lineMap(const QRectF &r, MuDocument::TextDirection direction)
+{
+    QVariantMap map = rectMap(r);
+    map.insert(QStringLiteral("direction"), direction == MuDocument::TextDirection::Up ? QStringLiteral("up")
+                                            : direction == MuDocument::TextDirection::Down ? QStringLiteral("down")
+                                                                                           : QStringLiteral("right"));
+    return map;
+}
+
 /// A rect from QML: a QRectF, or anything with x, y, width and height.
 QRectF toRect(const QVariant &value)
 {
@@ -669,8 +679,8 @@ QVariantList PdfDocument::annotations(int page) const
     for (const MuDocument::Annotation &a : m_doc->annotations(page)) {
         QVariantMap item = rectMap(a.rect);
         QVariantList lines, strokes;
-        for (const QRectF &line : a.lines)
-            lines.append(rectMap(line));
+        for (qsizetype i = 0; i < a.lines.size(); ++i)
+            lines.append(lineMap(a.lines[i], a.directions[i]));
         for (const QList<QPointF> &stroke : a.strokes) {
             QVariantList points;
             for (const QPointF &p : stroke)
@@ -1383,7 +1393,7 @@ QVariantList PdfDocument::markupLines(int page, QPointF from, QPointF to) const
     if (!engine())
         return result;
     for (const QRectF &line : joinLines(*m_doc, page, m_doc->selectionRects(page, from, to)))
-        result.append(line);
+        result.append(lineMap(line, m_doc->textDirection(page, line)));
     return result;
 }
 

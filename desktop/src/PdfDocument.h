@@ -255,7 +255,7 @@ public:
     Q_INVOKABLE bool setStampColor(int page, int id, const QColor &color);
 
     /// The text between `from` and `to` on `page` (in reading order), as markup lines:
-    /// one rectangle per line. Empty when there's no text between them.
+    /// one { x, y, width, height, direction } per line. Empty when there's no text between them.
     Q_INVOKABLE QVariantList markupLines(int page, QPointF from, QPointF to) const;
     /// Where the page's text starts and ends across the page: { left, right } in points.
     Q_INVOKABLE QVariantMap textEdges(int page) const;

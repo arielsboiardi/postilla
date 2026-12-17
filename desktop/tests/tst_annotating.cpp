@@ -103,6 +103,7 @@ private slots:
     void textEditsReplaceAndInsert();
     void overviewRotatesAndDeletes();
     void overviewMovesAndInsertsPages();
+    void rangeHandlesFollowTurnedText();
     void readsFileChangedOnDisk();
     void asksWhenBothChanged();
     void preferencesChangeSaving();
@@ -1637,6 +1638,61 @@ void AnnotatingTest::overviewMovesAndInsertsPages()
 
     QTest::keyClick(m_window, Qt::Key_Escape);
     QTRY_VERIFY(!overview->isVisible());
+}
+
+void AnnotatingTest::rangeHandlesFollowTurnedText()
+{
+    // A page of text running up from (200, 492) and down from (400, 192).
+    const int page = m_document->pageCount();
+    QCOMPARE(m_document->insertPages({QUrl::fromLocalFile(QStringLiteral(POSTILLA_TEST_DATA "/turned.pdf"))}, page), 1);
+    selectTool(QStringLiteral("select"));
+    QMetaObject::invokeMethod(m_pages, "jumpTo", Q_ARG(QVariant, page), Q_ARG(QVariant, 150));
+    struct { qreal x, from, to, further; } const cases[] = {{ 196, 491, 440, 400 }, { 404, 193, 244, 284 }};
+    for (const auto &c : cases) {
+        const int id = m_document->addMarkup(page, QStringLiteral("highlight"),
+                                             m_document->markupLines(page, QPointF(c.x, c.from), QPointF(c.x, c.to)),
+                                             QColor(255, 120, 190));
+        QVERIFY(id > 0);
+        const auto line = [&] {
+            for (const QVariant &a : annotations(page))
+                if (a.toMap()["id"].toInt() == id)
+                    return a.toMap()["lines"].toList()[0].toMap();
+            return QVariantMap();
+        };
+        const bool up = c.to < c.from;
+        QCOMPARE(line()["direction"].toString(), up ? QStringLiteral("up") : QStringLiteral("down"));
+        const auto at = [&](qreal y) { return windowPoint(page, c.x, y).toPoint(); };
+        const auto edges = [&] {
+            const QVariantMap l = line();
+            const qreal top = l["y"].toReal(), bottom = top + l["height"].toReal();
+            return up ? std::pair(bottom, top) : std::pair(top, bottom); // start, end
+        };
+        QTRY_VERIFY(at(c.from).y() > 0 && at(c.from).y() < m_window->height());
+        waitBetweenClicks();
+        QTest::mouseClick(m_window, Qt::LeftButton, {}, at((c.from + c.to) / 2));
+        QTRY_COMPARE(selectedId(), id);
+        if (const QByteArray to = qgetenv("POSTILLA_TEST_GRAB"); !to.isEmpty()) {
+            QTest::qWait(1000);
+            m_window->grabWindow().save(QString::fromLocal8Bit(to) + (up ? "-up.png" : "-down.png"));
+        }
+
+        // The end's handle is across the end of the text, and moves along it.
+        const auto [start, end] = edges();
+        waitBetweenClicks();
+        QTest::mousePress(m_window, Qt::LeftButton, {}, at(end));
+        QTest::mouseMove(m_window, at((end + c.further) / 2));
+        QTest::mouseMove(m_window, at(c.further));
+        QTest::mouseRelease(m_window, Qt::LeftButton, {}, at(c.further));
+        const auto [sameStart, newEnd] = edges();
+        QVERIFY(qAbs(sameStart - start) < 0.5);
+        QVERIFY2(qAbs(newEnd - c.further) < 10, qPrintable(QStringLiteral("%1").arg(newEnd)));
+        QCOMPARE(m_document->undoName(), QStringLiteral("Change Range"));
+        QVERIFY(m_document->undo());
+        QVERIFY(m_document->undo()); // the highlight
+    }
+    QVERIFY(m_document->undo()); // the page
+    QCOMPARE(m_document->pageCount(), page);
+    QMetaObject::invokeMethod(m_pages, "jumpTo", Q_ARG(QVariant, 0), Q_ARG(QVariant, 0));
 }
 
 void AnnotatingTest::readsFileChangedOnDisk()

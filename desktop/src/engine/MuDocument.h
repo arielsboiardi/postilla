@@ -186,6 +186,7 @@ public:
         QString subtype;               ///< the PDF subtype, e.g. "Highlight", "FreeText"
         QRectF rect;
         QList<QRectF> lines;           ///< text markup: the marked part of each line
+        QList<TextDirection> directions; ///< which way each of `lines` runs
         QList<QList<QPointF>> strokes; ///< ink
         /// A Line (ink drawn with the Pen's Line stroke): the points it passes through,
         /// following its drawing if another app changed it since (see Spline.h).

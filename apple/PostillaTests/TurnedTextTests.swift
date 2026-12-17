@@ -56,6 +56,47 @@ final class TurnedTextTests: XCTestCase {
         }
     }
 
+    func testRangeHandlesFollowTheText() throws {
+        for (degrees, rotation) in [(0, 0), (90, 0), (-90, 0), (0, 90), (90, 90), (-90, 180)] as [(CGFloat, Int)] {
+            let name = "\(degrees)° on a page turned \(rotation)°"
+            let page = try Self.page(turned: degrees)
+            page.rotation = rotation
+            let document = try XCTUnwrap(page.document)
+            let editor = EditorState(document: document)
+            let view = AnnotatingPDFView(frame: CGRect(x: 0, y: 0, width: 700, height: 700))
+            view.editor = editor
+            view.document = document
+            defer {
+                NSObject.cancelPreviousPerformRequests(withTarget: view)
+                view.document = nil
+            }
+            let mark = try Self.mark(.highlight, "Centre", on: page)
+            page.addAnnotation(mark)
+            editor.selectedAnnotation = mark
+
+            // On the edges the text starts and ends at, not the middle or the long sides.
+            let line = mark.textLines[0], box = line.upright
+            func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+                view.convert(line.direction.onPage(CGPoint(x: x, y: y)), from: page)
+            }
+            XCTAssertEqual(view.markupEnd(at: point(box.minX, box.midY)), .start, name)
+            XCTAssertEqual(view.markupEnd(at: point(box.maxX, box.midY)), .end, name)
+            XCTAssertNil(view.markupEnd(at: point(box.midX, box.midY)), name)
+            XCTAssertNil(view.markupEnd(at: point(box.midX, box.maxY)), name)
+
+            // The end, dragged along the text to the next word, then back to one letter.
+            XCTAssertTrue(view.beginRangeEdit(at: point(box.maxX, box.midY)), name)
+            let all = try Self.mark(.highlight, "Centre distance", on: page).textLines[0].upright
+            view.continueRangeEdit(to: point(all.maxX - 1, all.midY))
+            XCTAssertEqual(EditorState.text(for: mark, on: page), "Centre distance", name)
+            XCTAssertEqual(mark.textLines.map(\.direction), [line.direction], name)
+            view.continueRangeEdit(to: point(box.minX + 9, box.midY))
+            XCTAssertEqual(mark.textLines.map(\.direction), [line.direction], name)
+            XCTAssertLessThan(mark.textLines[0].upright.width, 20, name)
+            view.endRangeEdit()
+        }
+    }
+
     func testSaveForOtherReaders() throws {
         let document = PDFDocument()
         for degrees in [90, -90, 0] as [CGFloat] {

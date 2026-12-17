@@ -101,8 +101,8 @@ struct CanvasOverlay: View {
         // Range handles on selected text markup (dragging them is handled by the PDF view):
         // a bracket-like bar at the start and at the end.
         if let ends = overlay.markupEnds, let color = editor.selectedAnnotation?.color {
-            RangeHandle(line: ends.start, isStart: true, color: color)
-            RangeHandle(line: ends.end, isStart: false, color: color)
+            RangeHandle(end: ends.start, color: color)
+            RangeHandle(end: ends.end, color: color)
         }
 
         // A faint tint on the fields to fill in, as the Windows and Linux app shows them:
@@ -541,33 +541,11 @@ private struct SignHereTag: View {
 /// triangle outside it pointing into the range: above the line at the start (▶), below
 /// it at the end (◀). Drawn in a deeper shade of the mark's own colour.
 private struct RangeHandle: View {
-    /// The line it ends, in overlay coordinates.
-    let line: CGRect
-    /// The start of the range (triangle on top, pointing right) or its end (triangle
-    /// below, pointing left).
-    let isStart: Bool
+    let end: RangeEnd
     let color: PlatformColor
 
-    /// Triangle size: how far it reaches along the line, and its height.
-    static let triangle = CGSize(width: 6, height: RangeHandleMetrics.triangleHeight)
-    /// The line's thickness.
-    private let barWidth: CGFloat = 2
-
     var body: some View {
-        let x = isStart ? line.minX : line.maxX
-        let t = Self.triangle
-        Path { path in
-            // The vertical line, through the line of text.
-            path.addRect(CGRect(x: x - barWidth / 2, y: line.minY, width: barWidth, height: line.height))
-            // The triangle beyond it, its upright side continuing the line.
-            let base = x - (isStart ? barWidth / 2 : -barWidth / 2)
-            let (top, bottom) = isStart ? (line.minY - t.height, line.minY) : (line.maxY, line.maxY + t.height)
-            let tip = isStart ? base + t.width : base - t.width
-            path.move(to: CGPoint(x: base, y: top))
-            path.addLine(to: CGPoint(x: tip, y: (top + bottom) / 2))
-            path.addLine(to: CGPoint(x: base, y: bottom))
-            path.closeSubpath()
-        }
+        end.path
         .fill(Color(handleColor))
         .allowsHitTesting(false)
     }
