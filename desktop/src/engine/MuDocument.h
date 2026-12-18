@@ -57,6 +57,9 @@ public:
     int pageCount() const;
     /// Page size in PDF points (1/72 inch), with the page's rotation applied.
     QSizeF pageSize(int index) const;
+    /// What the document calls each page (its /PageLabels): "i", "ii", "A-1"..., or the
+    /// page's place counted from 1 where it says nothing.
+    QStringList pageLabels() const;
     /// The widest page, in points.
     qreal maxPageWidth() const { return m_maxPageWidth; }
     QString title() const;

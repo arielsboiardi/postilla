@@ -288,6 +288,8 @@ final class EditorState: ObservableObject {
         // `ButtonAppearances`).
         ButtonAppearances.noteSources(on: pages)
         hasFormFields = Self.hasFormFields(on: pages)
+        // The document's own page numbers fit the pages while they stay in this order.
+        document.notePagesAsOpened()
         // Opacity, fills and missing outlines, as stored in the app's keys (PDFKit doesn't
         // read them back on its own).
         for index in 0..<document.pageCount {
@@ -1517,6 +1519,7 @@ final class EditorState: ObservableObject {
     }
 
     private func pagesDidChange() {
+        document.notePagesChanged()
         pdfView?.layoutDocumentView()
         revision += 1
         onChange?()

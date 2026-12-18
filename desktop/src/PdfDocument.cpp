@@ -225,6 +225,46 @@ QSizeF PdfDocument::pageSize(int index, int) const
     return m_doc && m_status == Ready ? m_doc->pageSize(index) : QSizeF();
 }
 
+const QStringList &PdfDocument::pageLabels() const
+{
+    if (m_pageLabelsRevision != m_layoutRevision) {
+        // A change to the pages drops the numbering (MuDocument), so pages moved, added
+        // or taken out are numbered by place, until it is undone.
+        m_pageLabels = m_doc && m_status == Ready ? m_doc->pageLabels() : QStringList();
+        m_pageLabelsRevision = m_layoutRevision;
+    }
+    return m_pageLabels;
+}
+
+QString PdfDocument::pageLabel(int index, int) const
+{
+    const QStringList &labels = pageLabels();
+    return index >= 0 && index < labels.size() ? labels[index] : QString::number(index + 1);
+}
+
+QString PdfDocument::pageDescription(int index, int) const
+{
+    const QString label = pageLabel(index);
+    const QString place = QString::number(index + 1);
+    return label == place ? tr("Page %1 of %2").arg(place).arg(pageCount())
+                          : tr("Page %1 (%2 of %3)").arg(label, place).arg(pageCount());
+}
+
+int PdfDocument::pageForLabel(const QString &text) const
+{
+    const QString typed = text.trimmed();
+    if (typed.isEmpty())
+        return -1;
+    const QStringList &labels = pageLabels();
+    for (int index = 0; index < labels.size(); ++index) {
+        if (labels[index].compare(typed, Qt::CaseInsensitive) == 0)
+            return index;
+    }
+    bool ok = false;
+    const int number = typed.toInt(&ok);
+    return ok && number >= 1 && number <= labels.size() ? number - 1 : -1;
+}
+
 void PdfDocument::close()
 {
     m_textEdges.clear();

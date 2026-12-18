@@ -20,6 +20,7 @@
 #            across the page at 520.
 # turned.pdf 1 page of 14 pt Helvetica, "Centre distance (mm)" over "Second line here" (17 pt
 #            apart), running up from (200, 300) and down from (400, 600) (PDF space).
+# labels.pdf 6 pages ("Sheet N") numbered by its /PageLabels: i, ii, iii, 1, 2, A-1.
 set -eu
 cd "$(dirname "$0")"
 work=$(mktemp -d)
@@ -215,6 +216,19 @@ trailer << /Root 1 0 R >>
 %%EOF
 PDF
 mutool clean "$work/form.pdf" form.pdf
+
+for i in 1 2 3 4 5 6; do
+    printf '%%%%MediaBox 0 0 300 400\n%%%%Font F1 Helvetica\nBT /F1 24 Tf 40 300 Td (Sheet %s) Tj ET\n' "$i" > "$work/l$i.txt"
+done
+mutool create -o "$work/labels.pdf" "$work"/l*.txt
+cat > "$work/labels.js" <<'JS'
+var doc = Document.openDocument(scriptArgs[0]);
+doc.setPageLabels(0, "r", "", 1);
+doc.setPageLabels(3, "D", "", 1);
+doc.setPageLabels(5, "D", "A-", 1);
+doc.save(scriptArgs[1], "compress");
+JS
+mutool run "$work/labels.js" "$work/labels.pdf" labels.pdf
 
 {
     echo "%%MediaBox 0 0 612 792"

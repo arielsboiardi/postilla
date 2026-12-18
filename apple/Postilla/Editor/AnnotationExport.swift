@@ -235,9 +235,7 @@ enum AnnotationExport {
 
     /// "Page 3", with its label when the document numbers it otherwise: "Page 3 (iii)".
     static func pageHeading(_ index: Int, in document: PDFDocument) -> String {
-        let label = document.page(at: index)?.label
-        if let label, !label.isEmpty, label != "\(index + 1)" { return "Page \(index + 1) (\(label))" }
-        return "Page \(index + 1)"
+        document.hasOwnLabel(at: index) ? "Page \(index + 1) (\(document.pageLabel(at: index)))" : "Page \(index + 1)"
     }
 
     private static func markdownSummary(of entry: Entry) -> String {

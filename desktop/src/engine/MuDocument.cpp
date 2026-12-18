@@ -75,6 +75,17 @@ pdf_document *pdfDocument(fz_context *ctx, fz_document *doc)
     return pdf;
 }
 
+/// Drops the document's page numbering (/PageLabels), part of a change to its pages:
+/// the numbering is a table by place (from place 3 on, count 1, 2, 3...), so pages moved,
+/// added or taken out would be numbered wrongly. Without it, they are numbered by place,
+/// here and in other readers. In the same undo step, so undoing brings it back.
+void dropPageLabels(fz_context *ctx, pdf_document *pdf)
+{
+    pdf_obj *root = pdf_dict_get(ctx, pdf_trailer(ctx, pdf), PDF_NAME(Root));
+    if (pdf_dict_get(ctx, root, PDF_NAME(PageLabels)))
+        pdf_dict_del(ctx, root, PDF_NAME(PageLabels));
+}
+
 /// Copies the annotations of `from` (a page of the graft map's source) to `to`, its copy:
 /// pdf_graft_mapped_page leaves them out. Each is copied key by key, leaving out what
 /// points elsewhere in the source (its page, popup, the annotation it replies to), which
@@ -382,6 +393,27 @@ QSizeF MuDocument::pageSize(int index) const
     if (index < 0 || std::size_t(index) >= m_sizes.size())
         return {};
     return m_sizes[std::size_t(index)];
+}
+
+QStringList MuDocument::pageLabels() const
+{
+    QMutexLocker lock(&m_mutex);
+    fz_context *ctx = MuContext::forThisThread();
+    pdf_document *pdf = pdfDocument(ctx, m_doc);
+    QStringList labels;
+    labels.reserve(int(m_sizes.size()));
+    for (int page = 0; page < int(m_sizes.size()); ++page) {
+        char buffer[128] = {};
+        if (pdf) {
+            fz_try(ctx)
+                pdf_page_label(ctx, pdf, page, buffer, sizeof buffer);
+            fz_catch(ctx)
+                buffer[0] = 0;
+        }
+        const QString label = QString::fromUtf8(buffer);
+        labels.append(label.isEmpty() ? QString::number(page + 1) : label);
+    }
+    return labels;
 }
 
 QString MuDocument::title() const
@@ -4703,6 +4735,7 @@ bool MuDocument::deletePages(const QList<int> &indices)
     return editDocument(name, [&](fz_context *ctx, pdf_document *pdf) {
         for (int index : pages)
             pdf_delete_page(ctx, pdf, index);
+        dropPageLabels(ctx, pdf);
         return true;
     });
 }
@@ -4755,6 +4788,7 @@ QList<int> MuDocument::movePages(const QList<int> &indices, int destination)
             failed = 1;
         if (failed)
             fz_rethrow(ctx);
+        dropPageLabels(ctx, pdf);
         return true;
     });
     return ok ? moved : QList<int>{};
@@ -4802,6 +4836,7 @@ bool MuDocument::insertBlankPage(int index)
             failed = 1;
         if (failed)
             fz_rethrow(ctx);
+        dropPageLabels(ctx, pdf);
         return true;
     });
 }
@@ -4890,6 +4925,7 @@ int MuDocument::insertPages(const QList<PageSource> &sourceList, int index, QStr
                 if (failed)
                     fz_rethrow(ctx);
             }
+            dropPageLabels(ctx, pdf);
             return true;
         });
         if (!ok && error->isEmpty())

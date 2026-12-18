@@ -66,7 +66,8 @@ Item {
         anchors.top: frame.bottom
         anchors.topMargin: 6
         anchors.horizontalCenter: parent.horizontalCenter
-        text: thumbnail.page + 1
+        // What the document calls the page: "iii", or its place counted from 1.
+        text: thumbnail.document.pageLabel(thumbnail.page, thumbnail.document.layoutRevision)
         font.pixelSize: 12
         font.features: { "tnum": 1 }
         color: thumbnail.selected ? Theme.accent : Theme.secondaryText

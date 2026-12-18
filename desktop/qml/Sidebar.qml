@@ -220,7 +220,7 @@ Item {
                     anchors.right: parent.right
                     anchors.rightMargin: 10
                     anchors.verticalCenter: parent.verticalCenter
-                    text: row.page >= 0 ? row.page + 1 : ""
+                    text: row.page >= 0 ? sidebar.document.pageLabel(row.page, sidebar.document.layoutRevision) : ""
                     font.pixelSize: 12
                     font.features: { "tnum": 1 }
                     color: Theme.secondaryText
@@ -309,7 +309,7 @@ Item {
                             x: 12
                             topPadding: 10
                             bottomPadding: 4
-                            text: qsTr("PAGE %1").arg(group.modelData.page + 1)
+                            text: qsTr("PAGE %1").arg(sidebar.document.pageLabel(group.modelData.page, sidebar.document.layoutRevision))
                             font.pixelSize: Theme.captionFontSize
                             font.weight: Font.DemiBold
                             color: Theme.secondaryText
@@ -661,7 +661,7 @@ Item {
                     width: parent.width - 24
                     spacing: 2
                     Text {
-                        text: qsTr("Page %1").arg(hit.page + 1)
+                        text: qsTr("Page %1").arg(sidebar.document.pageLabel(hit.page, sidebar.document.layoutRevision))
                         font.pixelSize: Theme.captionFontSize
                         color: Theme.secondaryText
                     }
