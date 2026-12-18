@@ -1,6 +1,5 @@
 import PDFKit
 import XCTest
-@testable import Postilla
 
 final class PageLabelsTests: XCTestCase {
     /// Six pages numbered i, ii, iii, 1, 2, A-1, which the desktop app's tests read too
