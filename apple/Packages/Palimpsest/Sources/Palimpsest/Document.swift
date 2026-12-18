@@ -227,7 +227,8 @@ public final class Document: ObjectSource {
         // Numbers given here stay taken: an undo may bring back an object not saved.
         next.nextNumber = max(next.nextNumber, nextNumber)
         next.keptAside = aside.filter { next.file?.entry($0.key) == nil }
-        next.sharedStreams = sharedStreams.filter { next.exists($0.value) }
+        // (One not there now may come back with an undo: `sharedStream` looks.)
+        next.sharedStreams = sharedStreams
         return next
     }
 

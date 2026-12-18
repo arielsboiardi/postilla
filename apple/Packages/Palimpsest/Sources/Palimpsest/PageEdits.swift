@@ -77,19 +77,20 @@ extension Document {
     /// name the document already has are renamed (a suffix on their partial name).
     @discardableResult
     public func importPages(_ indexes: [Int], of source: Document, at destination: Int) throws -> PageImport {
-        try importPages(indexes, of: source, at: destination, copied: [:])
+        try importPages(indexes, of: source, at: destination, linkingTo: [:])
     }
 
-    /// `copied`: pages of `source` copied before, by number, for links to them to go to.
-    private func importPages(_ indexes: [Int], of source: Document, at destination: Int,
-                             copied: [Int: ObjectID]) throws -> PageImport {
+    /// As above; `copied`: pages of `source` copied before, by object number, for links to
+    /// them to go to.
+    public func importPages(_ indexes: [Int], of source: Document, at destination: Int,
+                            linkingTo copied: [Int: ObjectID]) throws -> PageImport {
         if source.isEncrypted { throw PalimpsestError.encrypted }
         let sourcePages = try source.pageIDs
         guard indexes.allSatisfy({ sourcePages.indices.contains($0) }) else {
             throw PalimpsestError.noSuchPage(indexes.first { !sourcePages.indices.contains($0) } ?? -1)
         }
         if Set(indexes).count < indexes.count {
-            return try importRepeatedPages(indexes, of: source, at: destination)
+            return try importRepeatedPages(indexes, of: source, at: destination, linkingTo: copied)
         }
         let chosen = indexes.map { sourcePages[$0] }
         let root = try pageTreeRoot
@@ -170,7 +171,8 @@ extension Document {
     /// `importPages` when a page is asked for more than once: each time is an import of its
     /// own, so that the copies share no annotation or field. Links go to the page copied in
     /// the same round, or else to its first copy.
-    private func importRepeatedPages(_ indexes: [Int], of source: Document, at destination: Int) throws -> PageImport {
+    private func importRepeatedPages(_ indexes: [Int], of source: Document, at destination: Int,
+                                     linkingTo copied: [Int: ObjectID]) throws -> PageImport {
         var rounds: [[(position: Int, index: Int)]] = []
         var times: [Int: Int] = [:]
         for (position, index) in indexes.enumerated() {
@@ -181,10 +183,10 @@ extension Document {
         }
         let before = try pageIDs, sourcePages = try source.pageIDs
         var copies: [Int: ObjectID] = [:]
-        var first: [Int: ObjectID] = [:]
+        var first = copied
         var dropped: [ObjectID] = [], renamed: [String: String] = [:]
         for round in rounds {
-            let result = try importPages(round.map(\.index), of: source, at: try pageCount, copied: first)
+            let result = try importPages(round.map(\.index), of: source, at: try pageCount, linkingTo: first)
             for (item, id) in zip(round, result.pageIDs) {
                 copies[item.position] = id
                 if first[sourcePages[item.index].number] == nil { first[sourcePages[item.index].number] = id }

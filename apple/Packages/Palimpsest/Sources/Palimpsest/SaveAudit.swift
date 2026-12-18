@@ -58,9 +58,14 @@ public enum SaveAudit {
             && document.object(ObjectID($0, file.generation(of: $0))).streamValue?.dictionary.name("Type") != "ObjStm" }
         func id(_ number: Int) -> ObjectID { ObjectID(number, file.generation(of: number)) }
 
-        // Reachable from the trailer.
+        // Reachable from the trailer, and from pages the file had that were taken out of the
+        // tree: they stay in it, should they come back.
         var reached = Set<Int>()
         var queue: [PDFObject] = document.trailer.filter { $0.key != "Prev" && $0.key != "XRefStm" }.map(\.value)
+        if let before {
+            queue += (before.file?.objectNumbers ?? []).map { ObjectID($0, before.generation(of: $0)) }
+                .filter { before.object($0).dictionaryValue?.name("Type") == "Page" }.map(PDFObject.reference)
+        }
         while let value = queue.popLast() {
             switch value {
             case .reference(let r):
@@ -71,9 +76,7 @@ public enum SaveAudit {
             default: break
             }
         }
-        // (But for a page taken out of the tree, kept should it come back.)
         for number in written.sorted() where !reached.contains(number) {
-            if document.object(id(number)).dictionaryValue?.name("Type") == "Page" { continue }
             report(number, "written, but nothing in the file uses it")
         }
 
@@ -94,7 +97,9 @@ public enum SaveAudit {
         var streams: [String: Int] = [:]
         if let before {
             let sizes = Set(written.compactMap { document.object(id($0)).streamValue?.encodedData.count })
-            for number in before.file?.objectNumbers ?? [] where !written.contains(number) {
+            // (Not one this save freed.)
+            let kept = Set(file.objectNumbers)
+            for number in before.file?.objectNumbers ?? [] where !written.contains(number) && kept.contains(number) {
                 guard let s = before.object(ObjectID(number, before.generation(of: number))).streamValue, sizes.contains(s.encodedData.count) else { continue }
                 streams[key(s)] = number
             }
@@ -131,7 +136,8 @@ public enum SaveAudit {
                 // (/P is optional (12.5.2); an update's new annotations have it, as Postilla
                 // writes them, but files written whole may well not.)
                 checkAnnotation(a, subtype: subtype, number: ref.number, page: pageID,
-                                isNew: previous != nil && !previousNumbers.contains(ref.number),
+                                // (One the file had once comes back as it was.)
+                                isNew: before.map { $0.file?.entry(ref.number) == nil } ?? false,
                                 pages: pageNumbers, in: document, report: report)
             }
         }

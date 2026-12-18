@@ -1384,7 +1384,7 @@ final class EditorState: ObservableObject {
     }
 
     private func insertPages(_ items: [(Int, PDFPage)], actionName: String? = nil) {
-        for (index, page) in items.sorted(by: { $0.0 < $1.0 }) { document.insert(page, at: index) }
+        for (index, page) in items.sorted(by: { $0.0 < $1.0 }) { document.insertPage(page, at: index) }
         let name = actionName ?? (items.count == 1 ? "Delete Page" : "Delete Pages")
         undoManager?.registerUndo(withTarget: self) { target in
             target.removePages(items.map(\.1), actionName: name)
@@ -1489,9 +1489,11 @@ final class EditorState: ObservableObject {
 
     private func insertPages(from sources: [PDFDocument], pages: [Int]?, at index: Int,
                              actionName verb: String) -> Range<Int> {
-        var copies: [PDFPage] = []
+        var copies: [PDFPage] = [], fromEach: [[PDFPage]] = []
         var origins: [(PDFPage, PageSource, Int)] = []
         for source in sources {
+            let before = copies.count
+            defer { fromEach.append(Array(copies[before...])) }
             // Copies of links as they came, not with actions PDFKit has given them.
             LinkTargets.keepDestinations(in: source)
             for i in pages ?? Array(0..<source.pageCount) {
@@ -1523,6 +1525,8 @@ final class EditorState: ObservableObject {
         }
         // Pages copied within the document bring their carets' names along.
         ReplaceLinks.renameCarets(on: copies, joining: document)
+        // And a form's fields stay their own, not this document's fields of the name.
+        for pages in fromEach { document.separateFields(on: pages) }
         LinkTargets.noteDestinationLinks(on: copies)
         ButtonAppearances.noteSources(on: copies)
         if !hasFormFields { hasFormFields = Self.hasFormFields(on: copies) }

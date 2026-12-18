@@ -141,7 +141,7 @@ public final class FileBridge {
         self.data = data
         self.options = options
         self.store = store
-        try match(document)
+        try match(document, opening: true)
     }
 
     /// The document's pages and annotations as PDFKit lists them now, each with what it is
@@ -179,9 +179,9 @@ public final class FileBridge {
                 guard let known = known(annotation) else { continue }
                 let isEdited = edited.contains(ObjectIdentifier(annotation))
                 // /P is where the annotation is, which PDFKit sets when it's put (back) on
-                // its page: not an edit.
+                // its page: not an edit. Nor is a field's name, which PDFKit may forget then.
                 let differing = Self.differences(known.fingerprint, Self.fingerprint(annotation))
-                    .filter { $0 != "/P" && !options.ignoredChanges(annotation).contains($0) }
+                    .filter { $0 != "/P" && !(annotation.type == "Widget" && $0 == "/T") && !options.ignoredChanges(annotation).contains($0) }
                 guard isEdited || !differing.isEmpty else { continue }
                 let parentEdited = (annotation.value(forAnnotationKey: .parent) as? PDFAnnotation).map { edited.contains(ObjectIdentifier($0)) } ?? false
                 if !isEdited, !parentEdited, reporting {
@@ -250,6 +250,7 @@ public final class FileBridge {
             // A page that can't be copied whole is found out now.
             try Palimpsest.Document().importPages([index], of: source.document, at: 0)
             var entry = Inserted(page: page, source: source, index: index, annotations: [:], held: [:])
+            Self.correctChoices(on: [page], from: source.document)
             let listed = page.annotations
             for (position, annotation) in try pairs(ids, listed, in: source.document, page: index) {
                 guard let annotation else { continue }
@@ -278,18 +279,22 @@ public final class FileBridge {
         var plan = plan
         var changed: [(id: ObjectID, before: PDFDictionary, held: Set<String>)] = []
         // Pages of one file together, so that links between them hold.
-        var bySource: [ObjectIdentifier: [(planned: Int, entry: Inserted)]] = [:]
-        var order: [ObjectIdentifier] = []
+        // But for those put in at different times whose fields got different names.
+        struct Group: Hashable { let source: ObjectIdentifier, fields: [String: String] }
+        var bySource: [Group: [(planned: Int, entry: Inserted)]] = [:]
+        var order: [Group] = []
+        var copied: [ObjectIdentifier: [Int: ObjectID]] = [:]
         for (index, planned) in plan.pages.enumerated() where planned.isInserted {
             guard let page = pdf.page(at: index), let entry = inserted[ObjectIdentifier(page)] else { continue }
-            let key = ObjectIdentifier(entry.source)
+            let key = Group(source: ObjectIdentifier(entry.source), fields: page.fieldRenames)
             if bySource[key] == nil { order.append(key) }
             bySource[key, default: []].append((index, entry))
         }
         for key in order {
             let items = bySource[key]!, source = items[0].entry.source.document
-            let result = try document.importPages(items.map(\.entry.index), of: source, at: document.pageCount)
+            let result = try document.importPages(items.map(\.entry.index), of: source, at: document.pageCount, linkingTo: copied[key.source] ?? [:])
             for (item, id) in zip(items, result.pageIDs) {
+                copied[key.source, default: [:]][try source.page(at: item.entry.index).id.number] = id
                 let theirs = try source.page(at: item.entry.index).annotationIDs
                 let ours = try Palimpsest.Page(document: document, id: id).annotationIDs
                 guard theirs.count == ours.count else { throw Unmatched.annotations(page: item.planned) }
@@ -339,7 +344,7 @@ public final class FileBridge {
     /// the store has them and the rest as PDFKit does. Throws when it can't be made.
     public func currentDocument(of document: PDFDocument) throws -> Palimpsest.Document {
         let plan = plan(for: document, reporting: false)
-        if let store, outsideStore(plan, of: document) == nil { return try store.document.copy() }
+        if let store, outsideStore(plan, of: document) == nil { return store.document.copy() }
         guard let copy = options.writeCopy(document) else { throw Unmatched.readBack(page: nil, "PDFKit can't write it") }
         return try edited(plan: plan, copy: copy, of: document)
     }
@@ -580,7 +585,7 @@ public final class FileBridge {
     /// The store's document as a file, without PDFKit's copy: PDFKit's writer isn't used.
     private func savedAlone(_ store: EditableFile, plan: Plan, of pdf: PDFDocument) throws -> Data {
         guard store.document.hasChanges else { return data }
-        let document = try store.document.copy()
+        let document = store.document.copy()
         document.setModificationDate(Date())
         let saved = try document.savedData()
         // PDFKit reads the same pages and annotations in it.
@@ -603,17 +608,40 @@ public final class FileBridge {
     /// The document was saved as `saved` (by this bridge or by PDFKit): later saves build
     /// on it. Throws when it can't be matched, and the bridge is not to be used again.
     public func didSave(_ saved: Data, document: PDFDocument) throws {
+        let earlier = (data: data, pages: pages, annotations: annotations)
         data = saved
         try store?.didSave(saved)
         try match(document)
+        if store == nil { keepFormPages(of: earlier.data, pages: earlier.pages, annotations: earlier.annotations, notIn: document) }
     }
 
-    private func match(_ pdf: PDFDocument) throws {
+    /// Pages with form fields taken out by the save: their fields left the form with them,
+    /// so one that comes back (an undo) is taken from the file as it was, like a page
+    /// inserted from another.
+    private func keepFormPages(of earlier: Data, pages before: [ObjectIdentifier: (page: PDFPage, id: ObjectID, annotationCount: Int)],
+                               annotations known: [ObjectIdentifier: Known], notIn pdf: PDFDocument) {
+        let shown = Set((0..<pdf.pageCount).compactMap { pdf.page(at: $0).map(ObjectIdentifier.init) })
+        let gone = before.filter { !shown.contains($0.key) && takenOut[$0.key] == nil && inserted[$0.key] == nil }
+        guard !gone.isEmpty, let source = try? PageSource(data: earlier), let ids = try? source.document.pageIDs else { return }
+        for (key, old) in gone {
+            guard let index = ids.firstIndex(where: { $0.number == old.id.number }) else { continue }
+            var entry = Inserted(page: old.page, source: source, index: index, annotations: [:], held: [:])
+            for annotation in old.page.annotations {
+                guard let one = known[ObjectIdentifier(annotation)], one.annotation === annotation else { continue }
+                entry.annotations[ObjectIdentifier(annotation)] = one
+                entry.held[ObjectIdentifier(annotation)] = Set(one.fingerprint.keys)
+            }
+            inserted[key] = entry
+        }
+    }
+
+    private func match(_ pdf: PDFDocument, opening: Bool = false) throws {
         let before = (pages: pages, annotations: annotations)
         pages = [:]
         annotations = [:]
         let file = try store?.document ?? Palimpsest.Document(data: data)
         if file.isEncrypted { throw Unmatched.encrypted }
+        if opening, store == nil { Self.correctChoices(in: pdf, from: file) }
         let ids = try file.pageIDs
         guard ids.count == pdf.pageCount else { throw Unmatched.pageCount(file: ids.count, pdfKit: pdf.pageCount) }
         for (index, id) in ids.enumerated() {
@@ -767,10 +795,10 @@ public final class FileBridge {
                 let held = inserted[ObjectIdentifier(page)].map { $0.held[ObjectIdentifier(shown[s])] ?? [] }
                 let lost = Self.differences(screen, file).filter { key in
                     if ignored.contains(key) { return false }
+                    // A field is renamed where the document has one of its name, and only then.
+                    if key == "/T", shown[s].type == "Widget" { return false }
                     if let held {
                         if screen[key] == nil, !held.contains(key) { return false }
-                        // A field is renamed where the document has one of its name.
-                        if key == "/T", shown[s].type == "Widget" { return false }
                     }
                     if let a = screen[key], let b = file[key] {
                         if Self.sameButForRounding(a, b) { return false }
@@ -855,7 +883,8 @@ public final class FileBridge {
         if annotation.type == "Widget", [.text, .choice].contains(annotation.widgetFieldType), let shown = annotation.widgetStringValue {
             // What it shows: a value set through another widget of the field reaches this
             // one's keys only when it's asked for.
-            if !shown.isEmpty || result["/V"] != nil { result["/V"] = describe(shown, comparable: comparable) }
+            // (No value and an empty one are shown alike.)
+            result["/V"] = shown.isEmpty ? nil : describe(shown, comparable: comparable)
             // PDFKit holds a choice as the value it stands for until something asks for it, and
             // as the text it's shown as from then on: the value either way.
             if annotation.widgetFieldType == .choice, let texts = annotation.choices, let values = annotation.values,
@@ -917,7 +946,9 @@ public final class FileBridge {
         case let action as PDFActionURL:
             return "URL(\(action.url?.absoluteString ?? ""))"
         case let action as PDFActionGoTo:
-            return "GoTo" + describe(action.destination)
+            // PDFKit declares it never nil, but it is once the page it names is taken out:
+            // read as that, Swift stops the app.
+            return "GoTo" + ((action.value(forKey: "destination") as? PDFDestination).map { describe($0) } ?? "(nowhere)")
         case let action as PDFActionNamed:
             return "Named(\(action.name.rawValue))"
         case let action as PDFActionRemoteGoTo:

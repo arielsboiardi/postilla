@@ -45,6 +45,7 @@ with tests of its own (`Tests/PalimpsestKitTests`); Postilla's use of it is test
 | `PalimpsestKit/EditableFile.swift` | Trial: a file kept by Palimpsest for the whole session: annotations shown in PDFKit by stand-ins, pages and field values changed in the file first |
 | `PalimpsestKit/PageSource.swift` | The file pages are inserted from, read by Palimpsest |
 | `PalimpsestKit/PageOrder.swift` | Putting PDFKit's pages in an order without its page exchange, which fails after an insertion |
+| `PalimpsestKit/InsertedFields.swift` | Form fields on pages put into PDFKit's document: names of their own, their values and button states kept (PDFKit takes fields of one name for one field) |
 | `PalimpsestKit/EditStamps.swift` | `markEdited()` and `EditStamp`: an app's record of the annotations it changed, undo included |
 
 Where the code differs from the draft above:
@@ -923,6 +924,10 @@ Other tests:
   (huge numbers, dangling references, unreadable objects, hidden layers, rich text).
 - **Repeated saves**: ten saves in a row, each adding one annotation and removing
   another. The file must still check out, and its /Prev chain must have 10 more links.
+- **Random edits** (`PalimpsestKitTests/StressTests`): edits, undos, redos and saves in
+  random order, in the store and in PDFKit's document, each save read again and compared
+  with what was shown. The same runs each time; `PALIMPSEST_STRESS_SECONDS=300 swift test
+  --filter StressTests` runs more. A failure names its run and lists its steps.
 - **Workflows** (`PostillaTests/SaveWorkflowTests`): files other programs made (pdfLaTeX's
   slides, XeLaTeX's article, PDFKit's saves) worked on as people do, with and without the
   trial setting: every tool, links used, pages turned, moved, added and deleted, edits

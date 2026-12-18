@@ -1,3 +1,4 @@
+import PalimpsestKit
 import PDFKit
 import Compression
 
@@ -84,7 +85,7 @@ enum ButtonAppearances {
                   name(widget, "Subtype") == "Widget", isToggle(widget),
                   let rect = rect(widget), let normal = normalAppearances(of: widget),
                   let copy = copier.copy(normal) else { continue }
-            buttons.append(Source(name: fullName(of: widget), rect: rect, states: copy.states, normal: copy.text))
+            buttons.append(Source(name: page.fieldName(for: fullName(of: widget)), rect: rect, states: copy.states, normal: copy.text))
         }
         return buttons.isEmpty ? nil : PageSources(buttons: buttons, copier: copier)
     }

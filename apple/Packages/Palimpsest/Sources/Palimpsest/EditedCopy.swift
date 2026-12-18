@@ -242,7 +242,28 @@ extension Document {
                 if d != object(pageID).dictionaryValue { set(pageID, to: .dictionary(d)) }
             }
         }
+        try dropLinks(toUnsaved: removed, onPages: order)
         try rebuildPageTree(order)
+    }
+
+    /// Takes the destination from links to pages that were never in the file: a link would
+    /// have the page, taken out, written with it all the same. (One that is in the file
+    /// stays there, for its links as for an undo.)
+    private func dropLinks(toUnsaved removed: [ObjectID], onPages order: [ObjectID]) throws {
+        let unsaved = Set(removed.map(\.number).filter { file?.entry($0) == nil })
+        guard !unsaved.isEmpty else { return }
+        func isGone(_ destination: PDFObject?) -> Bool {
+            destination.flatMap { resolve($0).arrayValue?.first?.referenceValue }.map { unsaved.contains($0.number) } ?? false
+        }
+        for page in order {
+            for id in (try? Page(document: self, id: page).annotationIDs) ?? [] {
+                guard var link = object(id).dictionaryValue, link.name("Subtype") == "Link" else { continue }
+                let before = link
+                if isGone(link["Dest"]) { link["Dest"] = nil }
+                if let action = value("A", in: link)?.dictionaryValue, action.name("S") == "GoTo", isGone(action["D"]) { link["A"] = nil }
+                if link != before { set(id, to: .dictionary(link)) }
+            }
+        }
     }
 
     /// Whether `id` is a page taken out of the page tree by an earlier save (see

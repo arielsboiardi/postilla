@@ -75,6 +75,7 @@ public final class EditableFile {
             guard let pdfPage = pdfPages[number] else { continue }
             try adopt(pdfPage, as: document.page(at: index), number: index + 1)
         }
+        FileBridge.correctChoices(in: pdf, from: document)
     }
 
     /// Puts stand-ins in place of the page's annotations of the owned types, and pairs
@@ -155,11 +156,12 @@ public final class EditableFile {
     }
 
     /// Adds an annotation to a page. PDFKit gives a text note added to a page a popup of
-    /// its own, which it lists and saves: a stand-in's is taken off, since the file has
-    /// the note's popups as they are.
+    /// its own, which it lists and saves: it's taken off, since the file has the note's
+    /// popups as they are.
     private static func place(_ annotation: PDFAnnotation, on page: PDFPage) {
+        let had = annotation.popup
         page.addAnnotation(annotation)
-        guard annotation is StoreAnnotation, let popup = annotation.popup else { return }
+        guard let popup = annotation.popup, annotation is StoreAnnotation || had == nil else { return }
         page.removeAnnotation(popup)
         // PDFKit takes the note's text away with its popup.
         let contents = annotation.contents
@@ -266,12 +268,13 @@ public final class EditableFile {
 
     /// Inserts pages of other files before the page now at `index` (after the last one at
     /// the page count), as their files have them, and shows them: `pages` are PDFKit's
-    /// copies of them, on no document yet, each with its file and its index there. Returns
-    /// the change, for undo. Throws, with nothing changed, when a page can't be taken.
+    /// copies of them, on no document yet, each with its file and its index there. Copy them
+    /// from a document opened for this insertion only: PDFKit's copies of a page share its
+    /// annotations in part, so that edits to one show in later ones, and are saved with the
+    /// document copied from. Returns the change, for undo. Throws, with nothing changed, when a page can't be taken.
     public func insertPages(_ pages: [(page: PDFPage, source: PageSource, index: Int)], at index: Int,
                             then body: (Document, [ObjectID]) throws -> Void = { _, _ in }) throws -> Document.Change {
         var ids: [ObjectID] = []
-        var renamed: [(Range<Int>, [String: String])] = []
         let change = try document.recordingChange {
             var start = 0
             while start < pages.count {
@@ -279,7 +282,6 @@ public final class EditableFile {
                 let end = pages[start...].firstIndex { $0.source !== pages[start].source } ?? pages.count
                 let result = try document.importPages(pages[start..<end].map(\.index), of: pages[start].source.document, at: index + start)
                 ids += result.pageIDs
-                renamed.append((start..<end, result.renamedFields))
                 start = end
             }
             try body(document, ids)
@@ -298,19 +300,15 @@ public final class EditableFile {
             document.undo(change)
             throw error
         }
-        show(change)
-        for (range, names) in renamed {
-            for annotation in pages[range].flatMap(\.page.annotations) where !(annotation is StoreAnnotation) {
-                // A field with a name of its own in this document, for PDFKit too: it takes
-                // fields of one name for one field.
-                if annotation.type == "Widget", let name = annotation.fieldName, let new = names[name] {
-                    // (`fieldName` can't be set on a widget whose field is its parent.)
-                    annotation.setValue(new, forAnnotationKey: PDFAnnotationKey(rawValue: "/T"))
-                }
-            }
+        // Each field with its name in this document before PDFKit has the page: it takes
+        // fields of one name for one field, and gives them one value.
+        let names = Dictionary((document.acroForm?.fields ?? []).flatMap { field in field.widgetIDs.map { ($0.number, field.fullName) } },
+                               uniquingKeysWith: { first, _ in first })
+        for annotation in pages.flatMap(\.page.annotations) where annotation.type == "Widget" {
+            if let name = objectID(of: annotation).flatMap({ names[$0.number] }), annotation.fieldName != name { annotation.setFieldName(name) }
         }
-        // (The values PDFKit held of fields that had one name.)
-        showFields(all: !renamed.allSatisfy(\.1.isEmpty), changed: change.objectNumbers)
+        show(change)
+        FileBridge.correctChoices(in: pdf, from: document)
         for item in pages {
             for annotation in item.page.annotations where !(annotation is StoreAnnotation) { noteShown(annotation) }
         }
@@ -320,9 +318,11 @@ public final class EditableFile {
     /// Shows a change made to the file (or undone).
     private func show(_ change: Document.Change) {
         let numbers = change.objectNumbers
+        var moved = false
         if let ids = try? document.pageIDs, ids.map(\.number) != order {
             setOrder(ids)
             showOrder()
+            moved = true
         }
         for number in order where numbers.contains(number) {
             guard let page = pdfPages[number],
@@ -330,7 +330,8 @@ public final class EditableFile {
             if (page.rotation - rotation) % 360 != 0 { page.rotation = (rotation % 360 + 360) % 360 }
         }
         refresh(change)
-        showFields(all: false, changed: numbers)
+        // (A page put back may show values of another's fields: see `insertPage`.)
+        showFields(all: moved, changed: numbers)
     }
 
     /// Makes PDFKit's document list the file's pages, in order. (Pages only PDFKit has,
@@ -522,13 +523,18 @@ public final class EditableFile {
                 Self.place(makeStandIn(for: id), on: pdfPage)
             }
         }
-        // PDFKit adds at the end: one put back by an undo goes where /Annots has it.
-        let shown = pdfPage.annotations.compactMap { $0 as? StoreAnnotation }
-        var left = Dictionary(grouping: shown, by: \.objectID.number)
-        let ordered = owned.compactMap { left[$0.number]?.isEmpty == false ? left[$0.number]?.removeFirst() : nil }
+        // PDFKit adds at the end: one put back by an undo goes where /Annots has it, among
+        // PDFKit's own annotations too.
+        let listed = pdfPage.annotations
+        var left = Dictionary(grouping: listed.filter { objectID(of: $0) != nil }, by: { objectID(of: $0)!.number })
+        let ordered = try Page(document: document, id: pageID).annotationIDs.compactMap {
+            left[$0.number]?.isEmpty == false ? left[$0.number]?.removeFirst() : nil
+        }
+        let members = Set(ordered.map(ObjectIdentifier.init))
+        let shown = listed.filter { members.contains(ObjectIdentifier($0)) }
         guard let first = zip(shown, ordered).enumerated().first(where: { $1.0 !== $1.1 })?.offset else { return }
-        for standIn in ordered[first...] { pdfPage.removeAnnotation(standIn) }
-        for standIn in ordered[first...] { Self.place(standIn, on: pdfPage) }
+        for annotation in ordered[first...] { pdfPage.removeAnnotation(annotation) }
+        for annotation in ordered[first...] { Self.place(annotation, on: pdfPage) }
     }
 
     /// Gives a stand-in the annotation's properties, then its drawing (which, for an

@@ -17,7 +17,7 @@ extension PDFDocument {
         var present = Set((0..<pageCount).compactMap { page(at: $0) }.map(ObjectIdentifier.init))
         for (position, wanted) in pages.enumerated() where page(at: position) !== wanted {
             if present.insert(ObjectIdentifier(wanted)).inserted == false { removePage(at: index(for: wanted)) }
-            insert(wanted, at: position)
+            insertPage(wanted, at: position)
         }
         while pageCount > pages.count { removePage(at: pageCount - 1) }
     }

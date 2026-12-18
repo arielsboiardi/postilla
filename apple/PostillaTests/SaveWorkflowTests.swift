@@ -440,14 +440,14 @@ final class RandomEditsTests: XCTestCase {
                 session.step { _ = editor.insertBlankPage(at: index) }
             default:
                 log.append("save")
-                try XCTContext.runActivity(named: "seed \(seed): " + log.joined(separator: ", ")) { _ in
+                _ = try XCTContext.runActivity(named: "seed \(seed): " + log.joined(separator: ", ")) { _ in
                     try session.save("random \(seed) step \(step)")
                 }
             }
         }
         log.append("save")
         print("STEPS \(session.name) seed \(seed): " + log.joined(separator: ", "))
-        try XCTContext.runActivity(named: "seed \(seed): " + log.joined(separator: ", ")) { _ in
+        _ = try XCTContext.runActivity(named: "seed \(seed): " + log.joined(separator: ", ")) { _ in
             try session.save("random \(seed) end")
         }
     }
