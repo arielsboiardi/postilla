@@ -7,6 +7,17 @@
 #            in 13 pt Times from x = 72, baselines from 187 pt below the top, 17 pt
 #            apart, and a red diagonal line (a path, not text) near the bottom.
 # locked.pdf text.pdf encrypted with AES-256, user password "secret".
+# blanks.pdf 1 page (612 x 792) of 12 pt Helvetica: "Name: " and 20 underscores from (72, 700)
+#            (PDF space); "Date: " and 10 underscores, 4 spaces, "Place: " and 10 underscores
+#            from (72, 670); "snake_case and a__b are no blanks" from (72, 640); and
+#            "Turned: ________" running up from (500, 300).
+#            Page 2, in 10 pt Helvetica (PDF space): "Surname: " and 28 dots from (72, 700);
+#            "City: " and 10 dots with spaces between from (72, 670); "Note: " and 4
+#            ellipses from (72, 655); "Phone:" from (72, 640), a 0.5 pt line from (110, 638)
+#            to (250, 638); "Underlined text" from (300, 640) on a line from 300 to 380;
+#            "Email:" from (72, 600) and a box 150 x 20 outlined from (110, 592); a bar 1 pt
+#            thick filled from (72, 560) to (200, 561), with no text by it; and a rule
+#            across the page at 520.
 # turned.pdf 1 page of 14 pt Helvetica, "Centre distance (mm)" over "Second line here" (17 pt
 #            apart), running up from (200, 300) and down from (400, 600) (PDF space).
 set -eu
@@ -204,3 +215,28 @@ trailer << /Root 1 0 R >>
 %%EOF
 PDF
 mutool clean "$work/form.pdf" form.pdf
+
+{
+    echo "%%MediaBox 0 0 612 792"
+    echo "%%Font F1 Helvetica"
+    echo "BT /F1 12 Tf 72 700 Td (Name: ____________________) Tj ET"
+    echo "BT /F1 12 Tf 72 670 Td (Date: __________    Place: __________) Tj ET"
+    echo "BT /F1 12 Tf 72 640 Td (snake_case and a__b are no blanks) Tj ET"
+    echo "BT /F1 12 Tf 0 1 -1 0 500 300 Tm (Turned: ________) Tj ET"
+} > "$work/blanks1.txt"
+{
+    echo "%%MediaBox 0 0 612 792"
+    echo "%%Font F1 Helvetica"
+    echo "BT /F1 10 Tf 72 700 Td (Surname: ............................) Tj ET"
+    echo "BT /F1 10 Tf 72 670 Td (City: . . . . . . . . . .) Tj ET"
+    echo "BT /F1 10 Tf 72 655 Td (Note: \\205\\205\\205\\205) Tj ET"
+    echo "BT /F1 10 Tf 72 640 Td (Phone:) Tj ET"
+    echo "0.5 w 110 638 m 250 638 l S"
+    echo "BT /F1 10 Tf 300 640 Td (Underlined text) Tj ET"
+    echo "0.5 w 300 638 m 380 638 l S"
+    echo "BT /F1 10 Tf 72 600 Td (Email:) Tj ET"
+    echo "0.5 w 110 592 150 20 re S"
+    echo "72 560 128 1 re f"
+    echo "0.5 w 36 520 m 576 520 l S"
+} > "$work/blanks2.txt"
+mutool create -o blanks.pdf "$work/blanks1.txt" "$work/blanks2.txt"

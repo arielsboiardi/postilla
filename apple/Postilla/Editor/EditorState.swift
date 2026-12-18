@@ -43,6 +43,7 @@ final class EditorState: ObservableObject {
             guard mode != oldValue else { return }
             // The closing mode's tool is put down.
             if !tool.isViewTool && tool.mode != mode { tool = lastViewTool }
+            refreshOverlays()
         }
     }
 
@@ -130,6 +131,7 @@ final class EditorState: ObservableObject {
             if tool != .select { selectedAnnotation = nil }
             if tool.isViewTool { lastViewTool = tool }
             pdfView?.toolDidChange()
+            refreshOverlays()
         }
     }
 
@@ -772,6 +774,7 @@ final class EditorState: ObservableObject {
         overlay.updateNotes(markers)
         overlay.updateSignHere(signHereFlags(in: view))
         overlay.updateFieldTints(fieldTints(in: view))
+        overlay.updateBlankTints(blankTints(in: view))
         overlay.updateNoteCard(noteCardAnchor(in: view, markers: markers))
     }
 
@@ -815,6 +818,13 @@ final class EditorState: ObservableObject {
             page.annotations
                 .filter { ($0.isFillableField || ($0.isSignatureField && !$0.isSignedField)) && $0.shouldDisplay }
                 .map { FieldTint(field: $0, frame: view.swiftUIRect(fromPage: $0.bounds, on: page)) }
+        }
+    }
+
+    /// A faint tint on the visible pages' blanks to write in, as on fields.
+    private func blankTints(in view: AnnotatingPDFView) -> [BlankTint] {
+        view.visiblePages.flatMap { page in
+            blanks(on: page).map { BlankTint(frame: view.swiftUIRect(fromPage: $0.rect, on: page)) }
         }
     }
 
@@ -1027,17 +1037,64 @@ final class EditorState: ObservableObject {
         selectedAnnotation = area
     }
 
+    // MARK: - Blanks
+
+    /// In Fill & Sign, with the pointer or the Text or Date tool, the blanks drawn as rows
+    /// of underscores are tinted as fields are, and a click on one types in a text box
+    /// fitted to it.
+    var fillsBlanks: Bool { mode == .sign && (tool.isViewTool || tool == .formText || tool == .date) }
+
+    /// The blanks found on each page, found once: a page's text doesn't change.
+    private let foundBlanks = NSMapTable<PDFPage, FoundBlanks>.weakToStrongObjects()
+
+    private final class FoundBlanks {
+        let blanks: [FormBlank]
+        init(_ blanks: [FormBlank]) { self.blanks = blanks }
+    }
+
+    /// The page's blanks not yet filled in (see `PDFPage.formBlanks`); none outside Fill & Sign.
+    func blanks(on page: PDFPage) -> [FormBlank] {
+        guard fillsBlanks else { return [] }
+        let found = foundBlanks.object(forKey: page)?.blanks ?? {
+            let blanks = page.formBlanks()
+            foundBlanks.setObject(FoundBlanks(blanks), forKey: page)
+            return blanks
+        }()
+        return page.openFormBlanks(found)
+    }
+
+    /// Starts typing in a new box on `blank`: as wide as it, the text on its line. The
+    /// Date tool writes today's date there.
+    func typeInBlank(_ blank: FormBlank, on page: PDFPage) {
+        endTextEditing(select: false)
+        let textFont = blankFont(blank)
+        let font = textFont.platformFont
+        let topLeft = CGPoint(x: blank.rect.minX - TextBoxLayout.sideInset,
+                              y: blank.baseline + TextBoxLayout.topInset + TextBoxLayout.baseline(font))
+        addTextBox(topLeft: topLeft, width: blank.rect.width + 2 * TextBoxLayout.sideInset,
+                   text: tool == .date ? dateStyle.string() : nil, font: textFont, on: page)
+    }
+
+    /// The Text tool's font at the size of the form's text by `blank` (to the half point,
+    /// within reason), or as it is where there is none to go by.
+    func blankFont(_ blank: FormBlank) -> TextBoxFont {
+        var font = style(for: .text).textFont
+        if blank.fontSize > 0 { font.size = min(max((blank.fontSize * 2).rounded() / 2, 6), 36) }
+        return font
+    }
+
     // MARK: - Text boxes
 
     /// The text box being typed in, as it was before (nil: new).
     private var textEditBefore: AnnotationSnapshot?
 
-    /// Adds an empty text box in the Text tool's style, its top-left corner at `topLeft`
-    /// (page coordinates), `width` wide or growing with its text, and starts typing in it.
+    /// Adds an empty text box in the Text tool's style (in `font`, if given), its top-left
+    /// corner at `topLeft` (page coordinates), `width` wide or growing with its text, and
+    /// starts typing in it.
     /// It becomes an undoable addition once it has text.
-    func addTextBox(topLeft: CGPoint, width: CGFloat?, text: String? = nil, on page: PDFPage) {
+    func addTextBox(topLeft: CGPoint, width: CGFloat?, text: String? = nil, font: TextBoxFont? = nil, on page: PDFPage) {
         let style = style(for: .text)
-        let box = AnnotationFactory.textBox(topLeft: topLeft, width: width, font: style.textFont,
+        let box = AnnotationFactory.textBox(topLeft: topLeft, width: width, font: font ?? style.textFont,
                                             color: style.color, alignment: style.alignment,
                                             background: style.background)
         // Kept on the page.
@@ -1641,6 +1698,13 @@ final class OverlayState: ObservableObject {
     }
     var showsTextBar = false
 
+    /// Tints on the blanks to write in.
+    @Published private(set) var blankTints: [BlankTint] = []
+
+    func updateBlankTints(_ tints: [BlankTint]) {
+        if tints != blankTints { blankTints = tints }
+    }
+
     /// The magnifying lens, if shown.
     @Published private(set) var loupe: LoupeState?
 
@@ -1745,6 +1809,13 @@ struct FieldTint: Identifiable, Equatable {
     var isRound: Bool { field.isRadioButton }
 
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.field === rhs.field && lhs.frame == rhs.frame }
+}
+
+/// The tint on a blank to write in, its frame in SwiftUI coordinates.
+struct BlankTint: Identifiable, Equatable {
+    let frame: CGRect
+
+    var id: String { "\(frame.minX),\(frame.minY)" }
 }
 
 /// A "Sign here" flag: an empty signature field and its frame (SwiftUI coordinates).

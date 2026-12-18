@@ -116,6 +116,15 @@ struct CanvasOverlay: View {
                 .allowsHitTesting(false)
         }
 
+        // And on blanks drawn as underscores, in Fill & Sign: a click types there.
+        ForEach(overlay.blankTints) { tint in
+            RoundedRectangle(cornerRadius: 1)
+                .fill(Color.accentColor.opacity(0.08))
+                .frame(width: tint.frame.width, height: tint.frame.height)
+                .position(x: tint.frame.midX, y: tint.frame.midY)
+                .allowsHitTesting(false)
+        }
+
         // "Sign here" on empty signature fields: a click opens the signatures (as a click
         // on the field does).
         ForEach(overlay.signHere) { flag in

@@ -1316,6 +1316,34 @@ QVariantList PdfDocument::fields(int page) const
     return result;
 }
 
+QVariantList PdfDocument::blanks(int page) const
+{
+    QVariantList result;
+    if (!engine())
+        return result;
+    QList<QRectF> taken;
+    for (const MuDocument::Field &f : m_doc->fields(page))
+        taken.append(f.rect);
+    for (const MuDocument::Annotation &a : m_doc->annotations(page)) {
+        if (a.kind == MuDocument::AnnotationKind::TextBox)
+            taken.append(a.rect);
+    }
+    for (const MuDocument::Blank &b : m_doc->blanks(page)) {
+        // Filled in already: a field or a text box covers a good part of it.
+        const bool covered = std::any_of(taken.begin(), taken.end(), [&](const QRectF &r) {
+            const QRectF both = r & b.rect;
+            return both.width() * both.height() > 0.3 * b.rect.width() * b.rect.height();
+        });
+        if (covered)
+            continue;
+        QVariantMap item = rectMap(b.rect);
+        item.insert(QStringLiteral("baseline"), b.baseline);
+        item.insert(QStringLiteral("fontSize"), b.fontSize);
+        result.append(item);
+    }
+    return result;
+}
+
 QVariantList PdfDocument::textFieldOrder() const
 {
     QVariantList result;
