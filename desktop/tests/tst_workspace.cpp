@@ -62,6 +62,7 @@ private slots:
     void opensPagesAsUntitledDocument();
     void recentsFilterAndLimit();
     void outlineTree();
+    void pageLabels();
     void searchFindsAllPages();
 
     // Interface
@@ -278,6 +279,62 @@ void WorkspaceTest::outlineTree()
 
     outline->toggle(0);
     QCOMPARE(outline->rowCount(), 2);
+}
+
+void WorkspaceTest::pageLabels()
+{
+    PdfDocument document;
+    document.setSource(fixtureUrl("labels.pdf"));
+    QCOMPARE(document.status(), PdfDocument::Ready);
+    const QStringList expected = {"i", "ii", "iii", "1", "2", "A-1"};
+    for (int page = 0; page < expected.size(); ++page)
+        QCOMPARE(document.pageLabel(page), expected[page]);
+    QCOMPARE(document.pageDescription(1), QStringLiteral("Page ii (2 of 6)"));
+
+    // A label wins over a place; case aside.
+    QCOMPARE(document.pageForLabel(QStringLiteral("III")), 2);
+    QCOMPARE(document.pageForLabel(QStringLiteral(" 1 ")), 3);
+    QCOMPARE(document.pageForLabel(QStringLiteral("a-1")), 5);
+    QCOMPARE(document.pageForLabel(QStringLiteral("6")), 5); // no such label: the place
+    QCOMPARE(document.pageForLabel(QStringLiteral("7")), -1);
+    QCOMPARE(document.pageForLabel(QStringLiteral("iv")), -1);
+
+    // Moved, a page would take its new place's number (the labels go by place, not with
+    // the page): numbered by place instead, until the move is undone. On a copy, as the
+    // document may be saved on closing.
+    QTemporaryDir dir;
+    const QString copy = dir.filePath(QStringLiteral("labels.pdf"));
+    QVERIFY(QFile::copy(fixture("labels.pdf"), copy));
+    PdfDocument moved;
+    moved.setSource(QUrl::fromLocalFile(copy));
+    QCOMPARE(moved.status(), PdfDocument::Ready);
+    QVERIFY(!moved.movePages({5}, 0).isEmpty());
+    for (int page = 0; page < 6; ++page)
+        QCOMPARE(moved.pageLabel(page, moved.layoutRevision()), QString::number(page + 1));
+    QCOMPARE(moved.pageForLabel(QStringLiteral("ii")), -1);
+    QVERIFY(moved.undo());
+    QCOMPARE(moved.pageLabel(5, moved.layoutRevision()), QStringLiteral("A-1"));
+    QVERIFY(moved.insertBlankPage(1));
+    QCOMPARE(moved.pageLabel(0, moved.layoutRevision()), QStringLiteral("1"));
+    QVERIFY(moved.undo());
+    QCOMPARE(moved.pageLabel(0, moved.layoutRevision()), QStringLiteral("i"));
+
+    // The numbering is dropped from the file too: saved and opened again, the pages are
+    // numbered by place.
+    QVERIFY(moved.deletePages({0}));
+    QVERIFY(moved.save());
+    PdfDocument reopened;
+    reopened.setSource(QUrl::fromLocalFile(copy));
+    QCOMPARE(reopened.status(), PdfDocument::Ready);
+    QCOMPARE(reopened.pageCount(), 5);
+    for (int page = 0; page < 5; ++page)
+        QCOMPARE(reopened.pageLabel(page), QString::number(page + 1));
+
+    // A document without labels counts from 1.
+    PdfDocument plain;
+    plain.setSource(fixtureUrl("outline.pdf"));
+    QCOMPARE(plain.pageLabel(0), QStringLiteral("1"));
+    QCOMPARE(plain.pageDescription(0), QStringLiteral("Page 1 of %1").arg(plain.pageCount()));
 }
 
 void WorkspaceTest::searchFindsAllPages()

@@ -544,7 +544,8 @@ struct PagePill: View {
     /// the field's focus: macOS gives the window's first field the focus at launch without
     /// SwiftUI knowing, so the focus state can't be trusted, and the pill would never step
     /// aside anyway.
-    private var typing: Bool { text != "\(editor.currentPageIndex + 1)" }
+    private var typing: Bool { text != shownLabel }
+    private var shownLabel: String { editor.document.pageLabel(at: editor.currentPageIndex) }
     /// Clicked into to type: the focus came with the pointer on the number. (The focus
     /// macOS hands the field at launch comes without it.)
     @State private var editing = false
@@ -575,22 +576,23 @@ struct PagePill: View {
                     .onChange(of: focused) { _, now in
                         editing = now && hoveringNumber
                         // Left without Return: back to the page shown.
-                        if !now { text = "\(editor.currentPageIndex + 1)" }
+                        if !now { text = shownLabel }
                     }
                     #if os(macOS)
                     // Left without Return (the focus state may not see it): back to the
                     // page shown. Another field ending its editing means this one isn't
                     // being typed in either.
                     .onReceive(NotificationCenter.default.publisher(for: NSControl.textDidEndEditingNotification)) { _ in
-                        text = "\(editor.currentPageIndex + 1)"
+                        text = shownLabel
                         editing = false
                     }
                     #endif
                     .onSubmit {
-                        if let number = Int(text), (1...editor.pageCount).contains(number) {
-                            editor.go(toPage: number - 1)
+                        // A label as printed ("iv"), or a place counted from 1.
+                        if let index = editor.document.pageIndex(typed: text) {
+                            editor.go(toPage: index)
                         }
-                        text = "\(editor.currentPageIndex + 1)"
+                        text = shownLabel
                         // Done: back to the page, so the island can step aside again.
                         editing = false
                         #if os(macOS)
@@ -623,10 +625,10 @@ struct PagePill: View {
         // Faded out, it still answers the pointer.
         .background(Color.clear.contentShape(Rectangle()).onHover { hovering = $0 })
         .onHover { hovering = $0 }
-        .help("Page \(editor.currentPageIndex + 1) of \(editor.pageCount)")
-        .onAppear { text = "\(editor.currentPageIndex + 1)" }
+        .help(editor.document.pageDescription(at: editor.currentPageIndex))
+        .onAppear { text = shownLabel }
         .onChange(of: editor.currentPageIndex) { _, index in
-            text = "\(index + 1)"
+            text = editor.document.pageLabel(at: index)
             justTurned = true
             hideWork?.cancel()
             let work = DispatchWorkItem { justTurned = false }
