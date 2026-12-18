@@ -124,6 +124,15 @@ public:
     /// Page size in points, turned as the page is shown. `layoutRevision` is only there
     /// so that a binding calling this is re-evaluated when the pages change.
     Q_INVOKABLE QSizeF pageSize(int index, int layoutRevision = 0) const;
+    /// What the document calls the page: its label ("iii", "A-1"), or its place counted
+    /// from 1. `layoutRevision` as for pageSize.
+    Q_INVOKABLE QString pageLabel(int index, int layoutRevision = 0) const;
+    /// "Page iii (3 of 40)", or "Page 3 of 40" where the label is the place.
+    Q_INVOKABLE QString pageDescription(int index, int layoutRevision = 0) const;
+    /// The page someone typed: a label first, as printed on the page ("iv", "A-2", or "1"
+    /// for the page numbered 1 after a roman preface), case aside; else a place from 1.
+    /// -1 when it is neither.
+    Q_INVOKABLE int pageForLabel(const QString &text) const;
     /// Unlocks a password-protected document. Returns false for a wrong password.
     Q_INVOKABLE bool unlock(const QString &password);
 
@@ -406,6 +415,10 @@ private:
     /// annotationList()'s pages, with the page revision they were read at.
     mutable QHash<int, QPair<QString, QVariantList>> m_annotationLists;
     int m_layoutRevision = 0;
+    /// pageLabels() as of m_pageLabelsRevision.
+    mutable QStringList m_pageLabels;
+    mutable int m_pageLabelsRevision = -1;
+    const QStringList &pageLabels() const;
     quint64 m_engineLayout = 0;
     QFileSystemWatcher m_watcher;
     QTimer m_fileCheck;

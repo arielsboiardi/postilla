@@ -269,6 +269,14 @@ final class EditorState: ObservableObject {
     /// Told of each page inserted from another file, and which it is of that file: a save
     /// takes it from there (`FileBridge.noteInserted`). Set by the document with a bridge.
     var noteInserted: ((PDFPage, PageSource, Int) -> Void)?
+    /// The file the pages' numbers are read from (its /PageLabels), as the document shows
+    /// them (`FileBridge.pageLabels`). Set by the document when it has a bridge.
+    var numberingFile: FileBridge? {
+        didSet { refreshPageLabels() }
+    }
+    /// Without a file: the pages in the order they were read in, and what PDFKit called
+    /// them then.
+    private var readNumbering: (pages: [ObjectIdentifier], labels: [String]) = ([], [])
     var undoManager: UndoManager?
     /// Called after every change to the document (including undo and redo), e.g. to autosave.
     var onChange: (() -> Void)?
@@ -298,7 +306,10 @@ final class EditorState: ObservableObject {
         // `ButtonAppearances`).
         ButtonAppearances.noteSources(on: pages)
         hasFormFields = Self.hasFormFields(on: pages)
+        // What PDFKit calls the pages as read, until a file says (`numberingFile`).
+        readNumbering = (Self.pageOrder(of: document), (0..<document.pageCount).map { document.page(at: $0)?.label ?? "" })
         Self.readAppState(of: document)
+        refreshPageLabels()
     }
 
     /// What the app reads of a document beyond what PDFKit does (not edits: nothing is saved
@@ -1598,7 +1609,25 @@ final class EditorState: ObservableObject {
         return data as Data
     }
 
+    /// Reads the pages' numbers again (`PDFDocument.pageLabel(at:)`): the file's numbering
+    /// (/PageLabels), which a change to the pages' order takes out of it (see
+    /// `Document.pageLabels`) and undoing it puts back; by place without one. Without a
+    /// file (a new document, or one PDFKit saves whole), PDFKit's numbers while the pages
+    /// are in the order they were read in.
+    func refreshPageLabels() {
+        if let numberingFile {
+            document.setPageLabels(numberingFile.pageLabels(of: document))
+        } else {
+            document.setPageLabels(Self.pageOrder(of: document) == readNumbering.pages ? readNumbering.labels : nil)
+        }
+    }
+
+    private static func pageOrder(of document: PDFDocument) -> [ObjectIdentifier] {
+        (0..<document.pageCount).compactMap { document.page(at: $0).map(ObjectIdentifier.init) }
+    }
+
     func pagesDidChange() {
+        refreshPageLabels()
         pdfView?.layoutDocumentView()
         revision += 1
         onChange?()

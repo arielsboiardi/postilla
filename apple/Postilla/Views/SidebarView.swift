@@ -65,7 +65,7 @@ private struct ThumbnailList: View {
                     ForEach(0..<editor.pageCount, id: \.self) { index in
                         ThumbnailCell(
                             page: editor.document.page(at: index),
-                            label: "\(index + 1)",
+                            label: editor.document.pageLabel(at: index),
                             isSelected: index == editor.currentPageIndex,
                             revision: editor.revision,
                             maxWidth: Self.thumbnailWidth
@@ -158,7 +158,7 @@ private struct OutlineRow: View {
                     .lineLimit(2)
                 Spacer(minLength: 0)
                 if let page = node.destination?.page {
-                    Text("\(editor.document.index(for: page) + 1)")
+                    Text(editor.document.pageLabel(at: editor.document.index(for: page)))
                         .font(.system(size: 12).monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
@@ -214,7 +214,7 @@ private struct AnnotationList: View {
                             }
                         } header: {
                             HStack {
-                                SectionLabel("Page \(group.pageIndex + 1)")
+                                SectionLabel("Page \(editor.document.pageLabel(at: group.pageIndex))")
                                 Spacer()
                             }
                             .padding(.horizontal, 12)
@@ -439,7 +439,7 @@ private struct SearchResultRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("Page \(pageNumber)")
+            Text("Page \(pageLabel)")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
             Text(context)
@@ -454,9 +454,9 @@ private struct SearchResultRow: View {
         .onHover { hovering = $0 }
     }
 
-    private var pageNumber: Int {
-        guard let page = result.pages.first else { return 0 }
-        return editor.document.index(for: page) + 1
+    private var pageLabel: String {
+        guard let page = result.pages.first else { return "" }
+        return editor.document.pageLabel(at: editor.document.index(for: page))
     }
 
     /// The match with the rest of its line.

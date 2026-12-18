@@ -38,6 +38,7 @@ with tests of its own (`Tests/PalimpsestKitTests`); Postilla's use of it is test
 | `Pages.swift`, `Annotations.swift`, `Appearance.swift` | Pages and inheritance; annotations, builders and removal; importing appearances |
 | `Forms.swift` | The field tree, `setValue`, widget appearances, signature information |
 | `PageEdits.swift` | Rotating, removing, moving, reordering and importing pages; dangling outline items |
+| `PageLabels.swift` | The document's page numbering (/PageLabels, 12.4.2), read and dropped |
 | `EditedCopy.swift` | `adoptEdits(from:pages:)`: taking an editor's changes from a copy another library wrote (`FileBridge`) |
 | `PalimpsestKit/FileBridge.swift` | Saving a PDFKit document as an update of its file: matching, what changed, the read-back check |
 | `Document.swift` (journal) | `recordingChange`, `undo`, `redo`: undo by putting back the objects an edit changed |
@@ -438,6 +439,11 @@ How the page edits work:
   object number as the old root and the root's inheritable attributes kept. First,
   every inherited attribute is written onto each page that relied on it. That is a
   new version of only the root and the pages that inherited something.
+- **Remove**, **move** and **import** (any change to the pages' order) take the
+  document's numbering (/PageLabels) out of the catalog: it is a table by place (from
+  page 3 on, count 1, 2, 3...), so the pages would be numbered wrongly. Without it, every
+  reader numbers them by place. It is part of the edit's change, so undoing the edit
+  brings it back. `pageLabels()` reads it ("i", "ii", "A-1").
 - **Remove** also does the following:
   - it frees the pages it removes, and their annotations;
   - it takes their widgets out of /AcroForm /Fields and out of their parents' /Kids;
@@ -732,7 +738,9 @@ drawings, lines, highlights, underlines (straight and squiggly), strikeouts and 
 - **Pages** are turned, moved, deleted and inserted in the file first, and PDFKit's list
   is made to match (`EditableFile.insertPages`, `edit`). An inserted page's annotations
   are the store's at once. A deleted page stays in the file outside the tree
-  (`Document.takeOutPages`), as in a save through the copy.
+  (`Document.takeOutPages`), as in a save through the copy. The numbering (/PageLabels) leaves the file
+  with any change to the pages' order, in the same undo step; Postilla shows the pages'
+  numbers as the file has them (`FileBridge.pageLabels`).
 - **Fields** are filled in the file (`fill`, `press`), and PDFKit's widgets follow, also
   on undo. Buttons use the drawings they have; text and choices are drawn by PDFKit. A
   field the form doesn't list, one with several values, or a button without drawings by

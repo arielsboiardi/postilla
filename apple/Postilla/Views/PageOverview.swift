@@ -42,7 +42,7 @@ struct PageOverview: View {
                         let page = editor.document.page(at: index)
                         ThumbnailCell(
                             page: page,
-                            label: "\(index + 1)",
+                            label: editor.document.pageLabel(at: index),
                             isSelected: selection.contains(index),
                             revision: editor.revision,
                             maxWidth: 170,
