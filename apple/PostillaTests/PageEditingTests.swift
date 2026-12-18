@@ -2,7 +2,6 @@ import PDFKit
 import XCTest
 @testable import Palimpsest
 @testable import PalimpsestKit
-@testable import Postilla
 
 /// Pages deleted from and inserted into documents with links and form fields, then saved:
 /// with annotations edited without PDFKit (the trial) and with it.
