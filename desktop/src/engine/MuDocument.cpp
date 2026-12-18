@@ -363,6 +363,7 @@ bool MuDocument::readLayout(fz_context *ctx, QString *error)
         ++m_layoutRevision;
         // Links are kept by page number, which may now be another page.
         m_links.clear();
+        m_rules.clear();
     }
     m_sizes = std::move(sizes);
     m_origins = std::move(origins);
@@ -1251,6 +1252,337 @@ QRectF MuDocument::lineCore(int index, QRectF r, qreal inset) const
     if (textDirection(index, r) == TextDirection::Right)
         return QRectF(r.x() + inset, r.y() + r.height() * 0.3, r.width() - 2 * inset, r.height() * 0.4);
     return QRectF(r.x() + r.width() * 0.3, r.y() + inset, r.width() * 0.4, r.height() - 2 * inset);
+}
+
+namespace {
+
+/// Collects the level lines a page draws (stroked level segments, and filled shapes no
+/// thicker than a heavy rule) and the boxes it outlines (see MuDocument::rules).
+struct RuleDevice
+{
+    fz_device super;
+    QList<MuDocument::Rule> *rules;
+};
+
+constexpr qreal kRuleMinLength = 30;
+constexpr qreal kRuleMaxThickness = 2.5;
+
+struct RuleWalk
+{
+    fz_matrix ctm;
+    qreal halfWidth = 0;   ///< for strokes: half the line's width on the page
+    bool stroke = false;
+    QList<MuDocument::Rule> *rules = nullptr;
+    fz_point start{0, 0}, current{0, 0};
+    // The subpath so far, on the page: its box, its level segments, and whether every
+    // segment is level or upright (a rectangle) and it is closed.
+    QRectF shape;
+    bool hasShape = false;
+    QList<QRectF> level;
+    bool square = true, closed = false, curved = false;
+
+    void segment(fz_point to)
+    {
+        const fz_point a = fz_transform_point(current, ctm), b = fz_transform_point(to, ctm);
+        const bool flat = std::abs(a.y - b.y) < 0.5, upright = std::abs(a.x - b.x) < 0.5;
+        if (!flat && !upright)
+            square = false;
+        if (flat && std::abs(a.x - b.x) >= kRuleMinLength) {
+            const qreal y = (a.y + b.y) / 2;
+            level.append(QRectF(QPointF(std::min(a.x, b.x), y - halfWidth), QPointF(std::max(a.x, b.x), y + halfWidth)));
+        }
+        add(b);
+        current = to;
+    }
+    void add(fz_point p)
+    {
+        // Not QRectF::united, which leaves out an empty rectangle such as a point.
+        if (!hasShape)
+            shape = QRectF(p.x, p.y, 0, 0);
+        else
+            shape = QRectF(QPointF(std::min<qreal>(shape.left(), p.x), std::min<qreal>(shape.top(), p.y)),
+                           QPointF(std::max<qreal>(shape.right(), p.x), std::max<qreal>(shape.bottom(), p.y)));
+        hasShape = true;
+    }
+    void begin(fz_point p)
+    {
+        end();
+        start = current = p;
+        add(fz_transform_point(p, ctm));
+    }
+    void end()
+    {
+        if (hasShape && !curved) {
+            if (!stroke) {
+                if (shape.width() >= kRuleMinLength && shape.height() <= kRuleMaxThickness)
+                    rules->append({shape, false});
+            } else if (closed && square && shape.height() > kRuleMaxThickness) {
+                // An outlined box: its edges are no lines to write on.
+                if (shape.width() >= kRuleMinLength)
+                    rules->append({shape, true});
+            } else {
+                for (const QRectF &r : level)
+                    rules->append({r, false});
+            }
+        }
+        shape = QRectF();
+        hasShape = false;
+        level.clear();
+        square = true;
+        closed = curved = false;
+    }
+};
+
+void ruleMoveTo(fz_context *, void *arg, float x, float y) { static_cast<RuleWalk *>(arg)->begin(fz_make_point(x, y)); }
+
+void ruleLineTo(fz_context *, void *arg, float x, float y) { static_cast<RuleWalk *>(arg)->segment(fz_make_point(x, y)); }
+
+void ruleCurveTo(fz_context *, void *arg, float, float, float, float, float x3, float y3)
+{
+    // A curved shape is no rule or box.
+    auto *w = static_cast<RuleWalk *>(arg);
+    w->current = fz_make_point(x3, y3);
+    w->curved = true;
+}
+
+void ruleClosePath(fz_context *, void *arg)
+{
+    auto *w = static_cast<RuleWalk *>(arg);
+    w->segment(w->start);
+    w->closed = true;
+}
+
+void ruleRectTo(fz_context *, void *arg, float x0, float y0, float x1, float y1)
+{
+    auto *w = static_cast<RuleWalk *>(arg);
+    w->begin(fz_make_point(x0, y0));
+    w->segment(fz_make_point(x1, y0));
+    w->segment(fz_make_point(x1, y1));
+    w->segment(fz_make_point(x0, y1));
+    w->segment(w->start);
+    w->closed = true;
+    w->end();
+}
+
+const fz_path_walker kRuleWalker = {ruleMoveTo, ruleLineTo, ruleCurveTo, ruleClosePath, nullptr, nullptr, nullptr, ruleRectTo};
+
+void walkRules(fz_context *ctx, fz_device *dev, const fz_path *path, fz_matrix ctm, bool stroke, qreal lineWidth,
+               float alpha)
+{
+    if (alpha < 0.1f)
+        return;
+    RuleWalk walk;
+    walk.ctm = ctm;
+    walk.stroke = stroke;
+    walk.halfWidth = std::max<qreal>(0.25, lineWidth * fz_matrix_expansion(ctm) / 2);
+    walk.rules = reinterpret_cast<RuleDevice *>(dev)->rules;
+    fz_walk_path(ctx, path, &kRuleWalker, &walk);
+    walk.end();
+}
+
+void ruleFillPath(fz_context *ctx, fz_device *dev, const fz_path *path, int, fz_matrix ctm, fz_colorspace *,
+                  const float *, float alpha, fz_color_params)
+{
+    walkRules(ctx, dev, path, ctm, false, 0, alpha);
+}
+
+void ruleStrokePath(fz_context *ctx, fz_device *dev, const fz_path *path, const fz_stroke_state *stroke, fz_matrix ctm,
+                    fz_colorspace *, const float *, float alpha, fz_color_params)
+{
+    if (stroke->linewidth * fz_matrix_expansion(ctm) <= kRuleMaxThickness)
+        walkRules(ctx, dev, path, ctm, true, stroke->linewidth, alpha);
+}
+
+/// Whether a character is a dot of a dotted blank, and how many dots it counts as.
+int dots(int c) { return c == '.' ? 1 : c == 0x2026 ? 3 : 0; }
+bool isUnderscore(int c) { return c == '_' || c == 0xFF3F; }
+
+} // namespace
+
+QList<MuDocument::Rule> MuDocument::rules(int index) const
+{
+    QMutexLocker lock(&m_mutex);
+    if (m_locked || index < 0 || std::size_t(index) >= m_sizes.size())
+        return {};
+    if (auto found = m_rules.find(index); found != m_rules.end())
+        return found->second;
+    fz_context *ctx = MuContext::forThisThread();
+    QList<Rule> rules;
+    fz_page *page = nullptr;
+    fz_device *device = nullptr;
+    fz_var(page);
+    fz_var(device);
+    fz_try(ctx)
+    {
+        page = fz_load_page(ctx, m_doc, index);
+        auto *rd = fz_new_derived_device(ctx, RuleDevice);
+        rd->rules = &rules;
+        rd->super.fill_path = ruleFillPath;
+        rd->super.stroke_path = ruleStrokePath;
+        device = &rd->super;
+        // The page's own drawing: not its annotations or form fields.
+        fz_run_page_contents(ctx, page, device, fz_identity, nullptr);
+        fz_close_device(ctx, device);
+    }
+    fz_always(ctx)
+    {
+        fz_drop_device(ctx, device);
+        fz_drop_page(ctx, page);
+    }
+    fz_catch(ctx)
+        rules.clear();
+    const QPointF o = m_origins[std::size_t(index)];
+    for (Rule &r : rules)
+        r.rect.translate(-o);
+    m_rules[index] = rules;
+    return rules;
+}
+
+QList<MuDocument::Blank> MuDocument::blanks(int index) const
+{
+    // Shorter runs are more often punctuation than a place to write.
+    constexpr int kMinUnderscores = 3;
+    constexpr int kMinDots = 5;
+    constexpr qreal kMinWidth = 18;
+    // Before the text lock (lock order: m_textMutex before m_mutex, and rules takes m_mutex).
+    const QList<Rule> lines = rules(index);
+    const qreal pageWidth = pageSize(index).width();
+    QMutexLocker lock(&m_textMutex);
+    fz_context *ctx = MuContext::forThisThread();
+    auto *text = static_cast<fz_stext_page *>(textPage(ctx, index));
+    if (!text)
+        return {};
+    const QPointF o = origin(index);
+    QList<Blank> blanks;
+    // The page's other characters, to tell a line under text (an underline) from a blank.
+    struct Glyph { QRectF box; qreal baseline; qreal size; };
+    QList<Glyph> glyphs;
+    for (fz_stext_block *block = text->first_block; block; block = block->next) {
+        if (block->type != FZ_STEXT_BLOCK_TEXT)
+            continue;
+        for (fz_stext_line *line = block->u.t.first_line; line; line = line->next) {
+            const bool level = line->dir.x >= 0.99f;
+            Blank run;
+            int kind = 0;  // 1: underscores, 2: dots
+            int count = 0;
+            const auto flush = [&] {
+                const int least = kind == 1 ? kMinUnderscores : kMinDots;
+                if (kind && count >= least && run.rect.width() >= kMinWidth)
+                    blanks.append(run);
+                run = Blank();
+                kind = 0;
+                count = 0;
+            };
+            for (fz_stext_char *ch = line->first_char; ch; ch = ch->next) {
+                const fz_rect r = fz_rect_from_quad(ch->quad);
+                const int chKind = isUnderscore(ch->c) ? 1 : dots(ch->c) ? 2 : 0;
+                if (!chKind && ch->c != ' ' && ch->c != 0xA0)
+                    glyphs.append({QRectF(r.x0 - o.x(), r.y0 - o.y(), r.x1 - r.x0, r.y1 - r.y0),
+                                   ch->origin.y - o.y(), ch->size});
+                if (!level)
+                    continue;
+                // A space may be inside a blank (". . . . ."); anything else ends it.
+                if (ch->c == ' ' || ch->c == 0xA0)
+                    continue;
+                if (chKind != kind)
+                    flush();
+                if (!chKind)
+                    continue;
+                // The blank is the line it is on, a font size tall, to be clicked: an
+                // underscore's or a dot's glyph is only a sliver of it.
+                const qreal top = ch->origin.y - 0.85 * ch->size;
+                const qreal bottom = std::max<qreal>(r.y1, ch->origin.y) + 0.15 * ch->size;
+                const QRectF box(r.x0 - o.x(), top - o.y(), r.x1 - r.x0, bottom - top);
+                // Characters apart (spaced out by the layout) are separate blanks.
+                if (count > 0 && box.left() - run.rect.right() > std::max<qreal>(box.width(), 0.4 * ch->size))
+                    flush();
+                kind = chKind;
+                run.rect = count > 0 ? run.rect.united(box) : box;
+                run.baseline = ch->origin.y - o.y();
+                run.fontSize = ch->size;
+                count += chKind == 1 ? 1 : dots(ch->c);
+            }
+            flush();
+        }
+    }
+
+    // Lines drawn under empty space, as long as a word or two and not across the page; and
+    // empty boxes a line or two of text tall.
+    const auto labelSize = [&](const QRectF &r, qreal baseline) {
+        // The size of the text beside it (its label), if any.
+        qreal size = 0;
+        qreal nearest = 200;
+        for (const Glyph &g : glyphs) {
+            if (std::abs(g.baseline - baseline) > 0.6 * g.size + 2)
+                continue;
+            const qreal apart = g.box.right() <= r.left() + 1 ? r.left() - g.box.right()
+                              : g.box.left() >= r.right() - 1 ? g.box.left() - r.right() : -1;
+            if (apart >= 0 && apart < nearest) {
+                nearest = apart;
+                size = g.size;
+            }
+        }
+        return size;
+    };
+    const auto writtenIn = [&](const QRectF &area) {
+        return std::any_of(glyphs.begin(), glyphs.end(), [&](const Glyph &g) {
+            const QRectF both = g.box & area;
+            return both.width() > 0.5 && both.height() > 0.3 * g.size;
+        });
+    };
+    for (const Rule &rule : lines) {
+        const QRectF &line = rule.rect;
+        if (line.width() > 0.8 * pageWidth)
+            continue;
+        if (rule.box) {
+            if (line.height() < 10 || line.height() > 40)
+                continue;
+            const QRectF inside = line.adjusted(1.5, 1.5, -1.5, -1.5);
+            if (writtenIn(inside))
+                continue;
+            const qreal size = labelSize(line, line.bottom() - 0.3 * line.height());
+            const qreal tall = size > 0 ? std::min(size, 0.75 * line.height()) : std::min<qreal>(12, 0.7 * line.height());
+            // A line of text in the middle of the box.
+            const qreal baseline = line.center().y() + 0.35 * tall;
+            blanks.append({inside, baseline, size > 0 ? tall : 0});
+            continue;
+        }
+        const qreal size = labelSize(line, line.top() - 2);
+        const qreal tall = size > 0 ? size : 12;
+        const qreal baseline = line.top() - std::max<qreal>(1.5, 0.2 * tall);
+        const QRectF box(QPointF(line.left(), baseline - 0.85 * tall), QPointF(line.right(), line.bottom() + 1));
+        // Written on already (an underline, or a filled-in form), or inside a box (its
+        // edge): not a blank.
+        if (writtenIn(box.adjusted(1, 0, -1, -(line.height() + 1.5))))
+            continue;
+        const bool edge = std::any_of(lines.begin(), lines.end(), [&](const Rule &r) {
+            return r.box && r.rect.adjusted(-1, -1, 1, 1).contains(line);
+        });
+        if (!edge)
+            blanks.append({box, baseline, size});
+    }
+
+    // A run MuPDF split into lines (or that was written in pieces) is one blank; so is a
+    // line drawn twice, or as a thin box.
+    std::sort(blanks.begin(), blanks.end(), [](const Blank &a, const Blank &b) {
+        return std::make_pair(qRound(a.baseline), a.rect.left()) < std::make_pair(qRound(b.baseline), b.rect.left());
+    });
+    QList<Blank> merged;
+    for (const Blank &b : blanks) {
+        bool joined = false;
+        for (Blank &m : merged) {
+            if (std::abs(m.baseline - b.baseline) < 2.5 && b.rect.left() - m.rect.right() < 1
+                && m.rect.left() - b.rect.right() < 1) {
+                m.rect = m.rect.united(b.rect);
+                m.fontSize = std::max(m.fontSize, b.fontSize);
+                joined = true;
+                break;
+            }
+        }
+        if (!joined)
+            merged.append(b);
+    }
+    return merged;
 }
 
 QString MuDocument::textInRect(int index, QRectF rect) const
@@ -2886,6 +3218,10 @@ void MuDocument::pageChanged(int index)
             ++it;
         }
     }
+    if (index < 0)
+        m_rules.clear();
+    else
+        m_rules.erase(index);
     if (index < 0)
         ++m_allPagesRevision;
     else

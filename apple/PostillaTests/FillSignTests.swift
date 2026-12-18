@@ -333,6 +333,110 @@ final class FillSignTests: XCTestCase {
         XCTAssertTrue(field.isSignedField)
     }
 
+    // MARK: - Blanks
+
+    /// The Windows and Linux app's test document (desktop/tests/data/make-fixtures.sh).
+    /// Page 1, in 12 pt Helvetica: "Name: " and 20 underscores on the baseline at y = 700,
+    /// "Date: " and 10 and "Place: " and 10 on the one at 670, underscores in words, and a
+    /// turned blank. Page 2, in 10 pt: dots, lines drawn, a box, an underline and a rule
+    /// across the page.
+    private static let blanksPDF = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("desktop/tests/data/blanks.pdf")
+
+    func testBlanksAreFoundOnLevelText() throws {
+        let document = try XCTUnwrap(PDFDocument(url: Self.blanksPDF))
+        let page = try XCTUnwrap(document.page(at: 0))
+        let blanks = page.formBlanks()
+        XCTAssertEqual(blanks.count, 3)
+        guard blanks.count == 3 else { return }
+        let underscore = 0.556 * 12
+        XCTAssertEqual(blanks[0].baseline, 700, accuracy: 0.1)
+        XCTAssertEqual(blanks[0].rect.minX, 72 + 3.223 * 12, accuracy: 0.1)
+        XCTAssertEqual(blanks[0].rect.width, 20 * underscore, accuracy: 0.1)
+        // A line tall, the baseline in it.
+        XCTAssertLessThan(blanks[0].rect.minY, 699)
+        XCTAssertGreaterThan(blanks[0].rect.maxY, 708)
+        XCTAssertEqual(blanks[1].baseline, 670, accuracy: 0.1)
+        XCTAssertEqual(blanks[1].rect.width, 10 * underscore, accuracy: 0.1)
+        XCTAssertEqual(blanks[2].baseline, 670, accuracy: 0.1)
+        XCTAssertGreaterThan(blanks[2].rect.minX, blanks[1].rect.maxX + 40)
+        XCTAssertEqual(blanks[0].fontSize, 12, accuracy: 0.01)
+    }
+
+    func testOtherBlanks() throws {
+        // Dots (also spaced out, and ellipses), a line drawn by a label, an empty box, and
+        // a bar with no label; not a line under text, nor a rule across the page, nor the
+        // box's edges.
+        let document = try XCTUnwrap(PDFDocument(url: Self.blanksPDF))
+        let blanks = try XCTUnwrap(document.page(at: 1)).formBlanks()
+        XCTAssertEqual(blanks.count, 6, "\(blanks)")
+        guard blanks.count == 6 else { return }
+        let dot = 0.278 * 10
+        XCTAssertEqual(blanks[0].baseline, 700, accuracy: 0.1)
+        XCTAssertEqual(blanks[0].rect.width, 28 * dot, accuracy: 0.1)
+        XCTAssertEqual(blanks[0].fontSize, 10, accuracy: 0.01)
+        XCTAssertEqual(blanks[1].baseline, 670, accuracy: 0.1)
+        XCTAssertEqual(blanks[1].rect.width, 19 * dot, accuracy: 0.1)
+        XCTAssertEqual(blanks[2].baseline, 655, accuracy: 0.1)
+        XCTAssertEqual(blanks[2].rect.width, 40, accuracy: 0.1)
+        // The line: as long as it, written on just above it, in its label's size.
+        XCTAssertEqual(blanks[3].rect.minX, 110, accuracy: 0.5)
+        XCTAssertEqual(blanks[3].rect.maxX, 250, accuracy: 0.5)
+        XCTAssertTrue((638...642).contains(blanks[3].baseline), "\(blanks[3].baseline)")
+        XCTAssertEqual(blanks[3].fontSize, 10, accuracy: 0.01)
+        // The box: inside it, a line of text in its middle.
+        XCTAssertGreaterThan(blanks[4].rect.minX, 110)
+        XCTAssertLessThan(blanks[4].rect.maxX, 260)
+        XCTAssertTrue((592...602).contains(blanks[4].baseline), "\(blanks[4].baseline)")
+        XCTAssertEqual(blanks[4].fontSize, 10, accuracy: 0.01)
+        // The bar: no label to go by.
+        XCTAssertEqual(blanks[5].rect.minX, 72, accuracy: 0.5)
+        XCTAssertEqual(blanks[5].rect.maxX, 200, accuracy: 0.5)
+        XCTAssertGreaterThan(blanks[5].baseline, 561)
+        XCTAssertEqual(blanks[5].fontSize, 0)
+    }
+
+    func testClickOnABlankTypesOnItsLine() throws {
+        let document = try XCTUnwrap(PDFDocument(url: Self.blanksPDF))
+        let page = try XCTUnwrap(document.page(at: 0))
+        let editor = EditorState(document: document)
+        // Only in Fill & Sign.
+        XCTAssertTrue(editor.blanks(on: page).isEmpty)
+        editor.mode = .sign
+        let blanks = editor.blanks(on: page)
+        XCTAssertEqual(blanks.count, 3)
+        let name = try XCTUnwrap(blanks.first)
+
+        editor.typeInBlank(name, on: page)
+        let box = try XCTUnwrap(editor.textEditingAnnotation)
+        XCTAssertTrue(box.isTextBox)
+        // As wide as the blank, the text's baseline on its line.
+        XCTAssertEqual(box.bounds.minX + TextBoxLayout.sideInset, name.rect.minX, accuracy: 0.5)
+        XCTAssertEqual(box.bounds.width - 2 * TextBoxLayout.sideInset, name.rect.width, accuracy: 0.5)
+        // In the form's size (12 pt), not the Text tool's.
+        XCTAssertEqual(box.font?.pointSize ?? 0, 12, accuracy: 0.01)
+        let font = editor.blankFont(name).platformFont
+        XCTAssertEqual(box.bounds.maxY - TextBoxLayout.topInset - TextBoxLayout.baseline(font), name.baseline,
+                       accuracy: 0.5)
+        editor.textEditorChanged("Ada Lovelace")
+        editor.endTextEditing()
+        // Filled in: no longer offered.
+        XCTAssertEqual(editor.blanks(on: page).count, 2)
+        XCTAssertFalse(editor.blanks(on: page).contains(name))
+
+        // The Date tool writes today's date there.
+        editor.tool = .date
+        let date = try XCTUnwrap(editor.blanks(on: page).first)
+        editor.typeInBlank(date, on: page)
+        XCTAssertEqual(editor.textEditingAnnotation?.contents, editor.dateStyle.string())
+        editor.endTextEditing()
+        XCTAssertEqual(editor.blanks(on: page).count, 1)
+        // Not with the tools that place stamps.
+        editor.tool = .signature
+        XCTAssertTrue(editor.blanks(on: page).isEmpty)
+    }
+
     /// The red of the list box's chosen row (its third, "Blue"), right of the text, or of
     /// another point of the page, as `draw` draws the page.
     private static func listBand(drawing draw: (CGContext) -> Void,

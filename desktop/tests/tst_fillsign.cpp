@@ -11,6 +11,7 @@
 #include "PageImageProvider.h"
 #include "PdfDocument.h"
 #include "Stamps.h"
+#include "Workspace.h"
 #include "engine/MuDocument.h"
 
 #include <QDir>
@@ -35,6 +36,8 @@ namespace {
 
 // See make-fixtures.sh.
 const QString kForm = QStringLiteral(POSTILLA_TEST_DATA "/form.pdf");
+// "Name: ________" and two more blanks drawn as underscores (see make-fixtures.sh).
+const QString kBlanks = QStringLiteral(POSTILLA_TEST_DATA "/blanks.pdf");
 
 QQuickItem *findItem(QQuickItem *root, const QString &name)
 {
@@ -47,6 +50,17 @@ QQuickItem *findItem(QQuickItem *root, const QString &name)
             return found;
     }
     return nullptr;
+}
+
+/// How many visible items named `name` there are under `root`.
+int countItems(QQuickItem *root, const QString &name)
+{
+    if (!root || !root->isVisible())
+        return 0;
+    int count = root->objectName() == name ? 1 : 0;
+    for (QQuickItem *child : root->childItems())
+        count += countItems(child, name);
+    return count;
 }
 
 bool near(const QColor &a, const QColor &b, int tolerance = 40)
@@ -86,6 +100,8 @@ private slots:
     void pictureSignaturePlacedInItsInk();
     void vectorSignatureCannotBeRecoloured();
     void savesAndReads();
+    // In another tab, last.
+    void blanksAreTypedOn();
 
 private:
     QPointF windowPoint(int page, qreal x, qreal y);
@@ -684,6 +700,60 @@ void FillSignTest::savesAndReads()
     const QByteArray bytes = file.readAll();
     QVERIFY(bytes.contains("/Ink0"));
     QVERIFY(!bytes.contains("/Luminosity"));
+}
+
+void FillSignTest::blanksAreTypedOn()
+{
+    const QString path = m_dir.filePath(QStringLiteral("blanks.pdf"));
+    QVERIFY(QFile::copy(kBlanks, path));
+    QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner);
+    auto *workspace = m_window->findChild<Workspace *>();
+    QVERIFY(workspace);
+    QQuickItem *formPane = m_pane;
+    workspace->open(QUrl::fromLocalFile(path));
+    QTRY_VERIFY(m_window->property("currentPane").value<QQuickItem *>() != formPane);
+    m_pane = m_window->property("currentPane").value<QQuickItem *>();
+    m_pages = m_pane->property("view").value<QQuickItem *>();
+    m_document = m_pane->property("document").value<PdfDocument *>();
+    QTRY_COMPARE(m_document->status(), PdfDocument::Ready);
+    QTRY_VERIFY(windowPoint(0, 150, 90).x() >= 0);
+
+    // Only in Fill & Sign.
+    QCOMPARE(countItems(m_pages, QStringLiteral("blank")), 0);
+    QMetaObject::invokeMethod(m_pane, "setMode", Q_ARG(QVariant, QStringLiteral("sign")));
+    QCOMPARE(m_pane->property("tool").toString(), QStringLiteral("select"));
+    // Page 1's three and page 2's six.
+    QTRY_COMPARE(countItems(m_pages, QStringLiteral("blank")), 9);
+
+    // A click on "Name: ____" types there: a box as wide as the blank, the text on its line
+    // in the form's size.
+    const QVariantMap name = m_document->blanks(0).constFirst().toMap();
+    clickAt(name["x"].toReal() + 20, name["baseline"].toReal() - 4);
+    QTRY_VERIFY(m_pages->property("textEdit").value<QJSValue>().isObject());
+    for (const QChar c : QStringLiteral("Ada")) {
+        QKeyEvent press(QEvent::KeyPress, 0, Qt::NoModifier, QString(c));
+        QKeyEvent release(QEvent::KeyRelease, 0, Qt::NoModifier, QString(c));
+        QCoreApplication::sendEvent(m_window, &press);
+        QCoreApplication::sendEvent(m_window, &release);
+    }
+    QMetaObject::invokeMethod(m_pages, "endTextEdit", Q_ARG(QVariant, false));
+    QTRY_COMPARE(annotations().size(), 1);
+    const QVariantMap box = last();
+    QCOMPARE(box["kind"].toString(), QStringLiteral("text"));
+    QCOMPARE(box["contents"].toString(), QStringLiteral("Ada"));
+    // In the form's size (12 pt), not the Text tool's.
+    QCOMPARE(box["textStyle"].toMap()["size"].toReal(), 12.0);
+    const QVariantMap metrics = m_document->textMetrics(box["textStyle"].toMap());
+    QVERIFY(std::abs(box["x"].toReal() + metrics["side"].toReal() - name["x"].toReal()) < 0.5);
+    QVERIFY(std::abs(box["width"].toReal() - 2 * metrics["side"].toReal() - name["width"].toReal()) < 0.5);
+    QVERIFY(std::abs(box["y"].toReal() + metrics["top"].toReal() + metrics["baseline"].toReal()
+                     - name["baseline"].toReal()) < 0.5);
+    // Filled in: that blank is no longer offered.
+    QTRY_COMPARE(countItems(m_pages, QStringLiteral("blank")), 8);
+
+    // Closing Fill & Sign hides them.
+    QMetaObject::invokeMethod(m_pane, "setMode", Q_ARG(QVariant, QStringLiteral("view")));
+    QTRY_COMPARE(countItems(m_pages, QStringLiteral("blank")), 0);
 }
 
 QTEST_MAIN(FillSignTest)
