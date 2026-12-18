@@ -150,6 +150,27 @@ public:
     /// The text inside `rect`.
     QString textInRect(int index, QRectF rect) const;
 
+    /// A blank to write in: a row of underscores ("Name: ________") or dots ("Name:
+    /// ........"), a line drawn under empty space, or an empty box outlined. Its box (the blank's width, a line of
+    /// text tall), the baseline to write on, and the size of the form's text there (0 when
+    /// there is none to go by).
+    struct Blank
+    {
+        QRectF rect;
+        qreal baseline = 0;
+        qreal fontSize = 0;
+    };
+    /// A level line a page draws (a rule), or a box outlined (`box`): see blanks.
+    struct Rule
+    {
+        QRectF rect;
+        bool box = false;
+    };
+    /// The page's blanks: on level text, runs of three underscores or more and of five
+    /// dots or more (an ellipsis counting three); level lines drawn, 30 points long or
+    /// more, with no text on them; and empty boxes outlined, a line or two of text tall.
+    QList<Blank> blanks(int index) const;
+
     // ---- Annotations -------------------------------------------------------------
     // Standard PDF annotations, as the Apple app writes them (see AnnotationFactory.swift).
     // Every change is one undo step; changes are saved with save().
@@ -483,6 +504,9 @@ private:
 
     /// Links per page, read on first use. Guarded by m_mutex.
     mutable std::map<int, QList<Link>> m_links;
+    /// The rules and boxes each page draws, found on first use. Guarded by m_mutex.
+    mutable std::map<int, QList<Rule>> m_rules;
+    QList<Rule> rules(int index) const;
 
     // Editing, all under m_textMutex then m_mutex (they drop cached text and lists).
     template<typename Edit>

@@ -66,6 +66,11 @@ ListView {
     /// while fields are off.
     readonly property bool fillsForms: formFieldsOn && !drawTool && !stampTool
     onFormFieldsOnChanged: if (!formFieldsOn) endFieldEdit(true)
+    /// In Fill & Sign, with the pointer or the Text or Date tool, the blanks drawn as rows
+    /// of underscores (PdfDocument.blanks) are tinted as fields are, and a click on one
+    /// types in a text box fitted to it.
+    readonly property bool fillsBlanks: signing && (tool === "select" || tool === "hand" || tool === "formText"
+                                                    || tool === "date")
     /// True while a drag is selecting text.
     property bool selectingText: false
 
@@ -265,6 +270,9 @@ ListView {
         /// The page's form fields (see PdfDocument.fields), while they're on.
         readonly property var fields: view.formFieldsOn && view.document.status === PdfDocument.Ready
             && view.document.revision >= 0 ? view.document.fields(page) : []
+        /// The page's blanks to write in (see PdfDocument.blanks), in Fill & Sign.
+        readonly property var blanks: view.fillsBlanks && view.document.status === PdfDocument.Ready
+            && view.document.revision >= 0 ? view.document.blanks(page) : []
         readonly property var selected: view.selectedAnnotation && view.selectedAnnotation.page === page
                                         ? view.selectedItem : null
         /// `selected` as it is drawn: while its range is dragged, with the new lines.
@@ -1308,6 +1316,33 @@ ListView {
             }
         }
 
+        // Blanks drawn as underscores, tinted as fields are: a click types on the line.
+        // The one being typed in is left to its box.
+        Repeater {
+            model: pageView.blanks
+            MouseArea {
+                id: blankArea
+                required property var modelData
+                readonly property var blank: modelData
+                objectName: "blank"
+                visible: !(view.textEdit && view.textEdit.blank && view.textEdit.page === pageView.page
+                           && view.textEdit.blank.x === blank.x && view.textEdit.blank.baseline === blank.baseline)
+                x: blank.x * view.zoom
+                y: blank.y * view.zoom
+                width: blank.width * view.zoom
+                height: blank.height * view.zoom
+                hoverEnabled: true
+                cursorShape: Qt.IBeamCursor
+                Rectangle {
+                    anchors.fill: parent
+                    color: Theme.accent
+                    opacity: blankArea.containsMouse ? 0.16 : 0.06
+                    radius: 1
+                }
+                onClicked: view.typeInBlank(pageView.page, blankArea.blank)
+            }
+        }
+
         // Form fields, over the page: a click fills one in (see pressField). A faint tint
         // shows where they are, stronger under the pointer.
         Repeater {
@@ -2054,10 +2089,10 @@ ListView {
 
     /// Starts typing in a new box in the text tool's style, its top-left corner at
     /// `topLeft` (kept on the page), `width` wide or growing with its text (0).
-    function newTextBox(page, topLeft, width, text) {
+    function newTextBox(page, topLeft, width, text, textStyle) {
         endTextEdit(false)
         closeNote()
-        const style = toolTextStyle()
+        const style = textStyle || toolTextStyle()
         const size = document.textBoxSize(text || "", style, width)
         const pageSize = document.pageSize(page, document.layoutRevision)
         selectedAnnotation = null
@@ -2065,6 +2100,27 @@ ListView {
                      x: Math.max(0, Math.min(topLeft.x, pageSize.width - size.width)),
                      y: Math.max(0, Math.min(topLeft.y, pageSize.height - size.height)) }
         textEditor.start(text || "")
+    }
+
+    /// Starts typing in a new box on `blank` (see PdfDocument.blanks): as wide as it, the
+    /// text on its line, in the Text tool's style at the size of the form's text there.
+    /// The Date tool writes today's date there.
+    function typeInBlank(page, blank) {
+        const style = blankTextStyle(blank)
+        const m = document.textMetrics(style)
+        const text = tool === "date" ? AppSettings.dateString(AppSettings.dateStyle) : ""
+        newTextBox(page, Qt.point(blank.x - m.side, blank.baseline - m.baseline - m.top), blank.width + 2 * m.side, text,
+                   style)
+        textEdit = Object.assign({}, textEdit, { blank: blank })
+    }
+
+    /// The Text tool's style at the size of the form's text by `blank` (to the half point,
+    /// within reason), or as it is where there is none to go by.
+    function blankTextStyle(blank) {
+        const style = toolTextStyle()
+        if (blank.fontSize > 0)
+            style.size = Math.min(Math.max(Math.round(blank.fontSize * 2) / 2, 6), 36)
+        return style
     }
 
     /// Starts typing in text box `id`.

@@ -42,6 +42,11 @@ const QString kAppleTextBoxes = QStringLiteral(POSTILLA_TEST_DATA "/apple-textbo
 // radio buttons "size" (S, M, L), a combo box "country", a list "colour" and an empty
 // signature field "signature".
 const QString kForm = QStringLiteral(POSTILLA_TEST_DATA "/form.pdf");
+// Blanks (see make-fixtures.sh). Page 1, in 12 pt Helvetica: "Name: " and 20 underscores on
+// the baseline 92 points from the top, "Date: " and 10, "Place: " and 10 on the one 30
+// points under it, underscores in words, and a turned blank. Page 2, in 10 pt: dots, lines
+// drawn, a box, an underline and a rule across the page.
+const QString kBlanks = QStringLiteral(POSTILLA_TEST_DATA "/blanks.pdf");
 // Replace marks that are easy to read wrongly (see make-fixtures.sh), shared with the
 // Apple app's tests.
 const QString kReplaceEdgeCases = QStringLiteral(POSTILLA_TEST_DATA "/replace-edge-cases.pdf");
@@ -347,6 +352,7 @@ private slots:
     void documentSavesAsAndCopies();
     void ignoredChangeCountsAsUnsaved();
     void closingDoesNotSaveOverNewerFile();
+    void findsBlanks();
     void readsFormFields();
     void fillsFormFields();
     void togglesButtons();
@@ -2015,6 +2021,72 @@ void AnnotationsTest::lockedDocumentCantBeAnnotated()
     QVERIFY(!doc->canAnnotate());
     QCOMPARE(doc->addNote(0, QPointF(10, 10), kYellow), 0);
     QVERIFY(!doc->save(m_path, &error));
+}
+
+void AnnotationsTest::findsBlanks()
+{
+    // Rows of three underscores or more on level text; not those in words, nor turned ones.
+    QString error;
+    auto engine = MuDocument::open(kBlanks, &error);
+    QVERIFY2(engine, qPrintable(error));
+    const QList<MuDocument::Blank> blanks = engine->blanks(0);
+    QCOMPARE(blanks.size(), 3);
+    const qreal underscore = 0.556 * 12;
+    QVERIFY(near(blanks[0].baseline, 92, 0.05));
+    QVERIFY(near(blanks[0].rect.left(), 72 + 3.223 * 12, 0.1));
+    QVERIFY(near(blanks[0].rect.width(), 20 * underscore, 0.1));
+    // A line tall, the baseline in it.
+    QVERIFY(blanks[0].rect.top() < 92 - 8 && blanks[0].rect.bottom() > 92 + 1);
+    QVERIFY(near(blanks[1].baseline, 122, 0.05));
+    QVERIFY(near(blanks[1].rect.width(), 10 * underscore, 0.1));
+    QVERIFY(near(blanks[2].baseline, 122, 0.05));
+    QVERIFY(blanks[2].rect.left() > blanks[1].rect.right() + 40);
+    QCOMPARE(blanks[0].fontSize, 12.0);
+
+    // Page 2, in 10 pt: dots (also spaced out, and ellipses), a line drawn by a label, an
+    // empty box, and a bar with no label; not a line under text, nor a rule across the page,
+    // nor the box's edges.
+    const QList<MuDocument::Blank> more = engine->blanks(1);
+    QCOMPARE(more.size(), 6);
+    const qreal dot = 0.278 * 10;
+    QVERIFY(near(more[0].baseline, 92, 0.05));
+    QVERIFY(near(more[0].rect.width(), 28 * dot, 0.1));
+    QCOMPARE(more[0].fontSize, 10.0);
+    QVERIFY(near(more[1].baseline, 122, 0.05));
+    QVERIFY(near(more[1].rect.width(), 19 * dot, 0.1));
+    QVERIFY(near(more[2].baseline, 137, 0.05));
+    QVERIFY(near(more[2].rect.width(), 40, 0.1));
+    // The line: as long as it, written on just above it, in its label's size.
+    QVERIFY(near(more[3].rect.left(), 110, 0.5) && near(more[3].rect.right(), 250, 0.5));
+    QVERIFY(more[3].baseline < 154 && more[3].baseline > 150);
+    QCOMPARE(more[3].fontSize, 10.0);
+    // The box: inside it, a line of text in its middle.
+    QVERIFY(more[4].rect.left() > 110 && more[4].rect.right() < 260);
+    QVERIFY(more[4].rect.top() > 792 - 612 && more[4].rect.bottom() < 792 - 592);
+    QVERIFY(more[4].baseline > 792 - 602 && more[4].baseline < 792 - 594);
+    QCOMPARE(more[4].fontSize, 10.0);
+    // The bar: no label to go by.
+    QVERIFY(near(more[5].rect.left(), 72, 0.5) && near(more[5].rect.right(), 200, 0.5));
+    QVERIFY(more[5].baseline < 792 - 561);
+    QCOMPARE(more[5].fontSize, 0.0);
+
+    // One a text box covers is filled in already.
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("blanks.pdf"));
+    QVERIFY(QFile::copy(kBlanks, path));
+    QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner);
+    PdfDocument doc;
+    doc.setSource(QUrl::fromLocalFile(path));
+    QCOMPARE(doc.status(), PdfDocument::Ready);
+    QCOMPARE(doc.blanks(0).size(), 3);
+    const QVariantMap name = doc.blanks(0)[0].toMap();
+    QVERIFY(near(name["baseline"].toReal(), 92, 0.05));
+    const QVariantMap style{{"family", "sans"}, {"size", 12}, {"color", QColor(Qt::black)}, {"align", "left"}};
+    QVERIFY(doc.addTextBox(0, QPointF(name["x"].toReal() - 2, name["y"].toReal() - 2), name["width"].toReal() + 4,
+                           style, QStringLiteral("Ada Lovelace")) > 0);
+    const QVariantList left = doc.blanks(0);
+    QCOMPARE(left.size(), 2);
+    QVERIFY(near(left[0].toMap()["baseline"].toReal(), 122, 0.05));
 }
 
 void AnnotationsTest::documentSavesByItself()

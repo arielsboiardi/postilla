@@ -242,6 +242,10 @@ public:
     /// "signature" or "button"), name, x, y, width, height, value, on, readOnly,
     /// multiline, maxLength, options, fontSize, align, signed }].
     Q_INVOKABLE QVariantList fields(int page) const;
+    /// The page's blanks to write in (rows of underscores or dots, lines, empty boxes)
+    /// not yet covered by a form field or a text box: [{ x, y, width, height, baseline,
+    /// fontSize }] (see MuDocument::blanks). Fill & Sign offers a click on one to type there.
+    Q_INVOKABLE QVariantList blanks(int page) const;
     /// Every fillable text field of the document in Tab order: [{ page, id }].
     Q_INVOKABLE QVariantList textFieldOrder() const;
     Q_INVOKABLE bool setFieldValue(int page, int id, const QString &value);

@@ -895,6 +895,21 @@ final class AnnotatingPDFView: PDFView {
         return true
     }
 
+    /// The blank to write in under a point (view coordinates), in Fill & Sign.
+    func blank(at viewPoint: CGPoint) -> (blank: FormBlank, page: PDFPage)? {
+        guard let editor, editor.fillsBlanks, let page = page(for: viewPoint, nearest: false) else { return nil }
+        let point = convert(viewPoint, to: page)
+        return editor.blanks(on: page).first { $0.rect.contains(point) }.map { ($0, page) }
+    }
+
+    /// A click or tap on a blank: types in a text box on it. Returns whether there was one.
+    private func typeInBlank(at viewPoint: CGPoint) -> Bool {
+        guard let (blank, page) = blank(at: viewPoint) else { return false }
+        clearSelection()
+        editor?.typeInBlank(blank, on: page)
+        return true
+    }
+
     /// What a new text box starts with: today's date for the Date tool.
     private var placedText: String? { tool == .date ? editor?.dateStyle.string() : nil }
 
@@ -1216,6 +1231,7 @@ final class AnnotatingPDFView: PDFView {
             editor?.endFieldEditing()
         }
         if tool.fillsForms, !drawsLines, fillField(at: point) { return }
+        if typeInBlank(at: point) { return }
         if event.clickCount == 2, drawsLines || tool == .select, removeLinePoint(at: point) { return }
         if drawsLines {
             pressLine(at: point, clickCount: event.clickCount)
@@ -1386,6 +1402,10 @@ final class AnnotatingPDFView: PDFView {
         updateLoupe(at: point)
         if tool.fillsForms, let field = fillableField(at: point) {
             (field.isTextField ? NSCursor.iBeam : NSCursor.pointingHand).set()
+            return
+        }
+        if blank(at: point) != nil {
+            NSCursor.iBeam.set()
             return
         }
         switch tool {
@@ -1643,6 +1663,7 @@ final class AnnotatingPDFView: PDFView {
             editor?.endFieldEditing()
         }
         if tool.fillsForms, !drawsLines, fillField(at: location) { return }
+        if typeInBlank(at: location) { return }
         // PDFKit follows links itself, except when an annotation covers them.
         if tool.isViewTool, let link = linkAnnotation(at: location), userAnnotation(at: location) != nil {
             follow(link)
