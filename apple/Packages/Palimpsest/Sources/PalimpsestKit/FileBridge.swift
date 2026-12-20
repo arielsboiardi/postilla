@@ -72,6 +72,10 @@ public final class FileBridge {
     /// stay in `annotations`).
     private var takenOut: [ObjectIdentifier: (page: PDFPage, id: ObjectID)] = [:]
 
+    /// The file's pages as read or last saved, and its numbering of them
+    /// (`Document.pageLabels`).
+    private var numbering: (pages: [ObjectID], labels: [String]?) = ([], nil)
+
     /// Pages inserted from other files since the last save (`noteInserted`).
     private var inserted: [ObjectIdentifier: Inserted] = [:]
 
@@ -337,6 +341,25 @@ public final class FileBridge {
         }
         Annotation.moveCallout(in: &d, from: document.value("Rect", in: before)?.rectValue)
         document.set(id, to: .dictionary(d))
+    }
+
+    /// What the file calls each page of `pdf`, as PDFKit lists them now ("" where its
+    /// numbering says nothing): its /PageLabels. nil when the pages are numbered by place:
+    /// the file has no numbering, or the pages were moved, added or taken out since, which
+    /// drops it (`Document.pageLabels`: the store's file at once, with undo; otherwise the
+    /// save does, unless the pages are back in the file's order by then).
+    public func pageLabels(of pdf: PDFDocument) -> [String]? {
+        if let store {
+            guard let ids = try? store.document.pageIDs, ids.count == pdf.pageCount,
+                  (0..<pdf.pageCount).allSatisfy({ pdf.page(at: $0).flatMap(store.pageID(of:)) == ids[$0] }) else { return nil }
+            return try? store.document.pageLabels()
+        }
+        guard let labels = numbering.labels, numbering.pages.count == pdf.pageCount else { return nil }
+        for (index, id) in numbering.pages.enumerated() {
+            guard let page = pdf.page(at: index), let known = pages[ObjectIdentifier(page)],
+                  known.page === page, known.id == id else { return nil }
+        }
+        return labels
     }
 
     /// What saving `document` would write, as a Palimpsest document, without saving: to
@@ -644,6 +667,7 @@ public final class FileBridge {
         if opening, store == nil { Self.correctChoices(in: pdf, from: file) }
         let ids = try file.pageIDs
         guard ids.count == pdf.pageCount else { throw Unmatched.pageCount(file: ids.count, pdfKit: pdf.pageCount) }
+        numbering = (ids, try? file.pageLabels())
         for (index, id) in ids.enumerated() {
             guard let page = pdf.page(at: index) else { throw Unmatched.pageCount(file: ids.count, pdfKit: index) }
             let filePage = Palimpsest.Page(document: file, id: id)

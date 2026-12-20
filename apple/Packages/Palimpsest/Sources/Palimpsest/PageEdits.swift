@@ -317,8 +317,11 @@ extension Document {
 
     /// Makes the page tree one root node listing `order`. Pages that inherited an
     /// attribute from an inner node get it as their own first; inner nodes are freed.
+    /// Pages put in another order, added or taken out drop the document's numbering
+    /// (/PageLabels, a table by place): they are numbered by place.
     func rebuildPageTree(_ order: [ObjectID]) throws {
         try requireWholePageTree()
+        if try order != pageIDs { try dropPageLabels() }
         let root = try pageTreeRoot
         var inner = pageTreeNodes()
         inner.remove(root.number)

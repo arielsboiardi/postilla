@@ -51,14 +51,23 @@ private struct PageButton: View {
         Button {
             showsJump = true
         } label: {
-            Text("\(editor.currentPageIndex + 1) of \(editor.pageCount)")
+            Text(pageText)
                 .monospacedDigit()
                 .fixedSize()
         }
+        .accessibilityLabel(editor.document.pageDescription(at: editor.currentPageIndex))
         .popover(isPresented: $showsJump) {
             PageJumpView(editor: editor) { showsJump = false }
                 .presentationCompactAdaptation(.popover)
         }
+    }
+
+    /// "3 of 40", or "iii (3 of 40)" where the document numbers its pages otherwise.
+    private var pageText: String {
+        let index = editor.currentPageIndex
+        return editor.document.hasOwnLabel(at: index)
+            ? "\(editor.document.pageLabel(at: index)) (\(index + 1) of \(editor.pageCount))"
+            : "\(index + 1) of \(editor.pageCount)"
     }
 }
 
@@ -75,7 +84,9 @@ private struct PageJumpView: View {
                 .font(.headline)
             HStack(spacing: 10) {
                 TextField("Page", text: $text)
-                    .keyboardType(.numberPad)
+                    .keyboardType(.numbersAndPunctuation)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
                     .textFieldStyle(.roundedBorder)
                     .font(.title3.monospacedDigit())
                     .frame(width: 90)
@@ -86,7 +97,7 @@ private struct PageJumpView: View {
                 Spacer()
                 Button("Go", action: go)
                     .buttonStyle(.borderedProminent)
-                    .disabled(Int(text).map { !(1...editor.pageCount).contains($0) } ?? true)
+                    .disabled(editor.document.pageIndex(typed: text) == nil)
             }
             if editor.pageCount > 1 {
                 Slider(value: $scrub, in: 0...Double(editor.pageCount - 1), step: 1) {
@@ -100,21 +111,21 @@ private struct PageJumpView: View {
                     let index = Int(value)
                     guard index != editor.currentPageIndex else { return }
                     editor.go(toPage: index)
-                    text = "\(index + 1)"
+                    text = editor.document.pageLabel(at: index)
                 }
             }
         }
         .padding(20)
         .frame(width: 320)
         .onAppear {
-            text = "\(editor.currentPageIndex + 1)"
+            text = editor.document.pageLabel(at: editor.currentPageIndex)
             scrub = Double(editor.currentPageIndex)
         }
     }
 
     private func go() {
-        guard let number = Int(text), (1...editor.pageCount).contains(number) else { return }
-        editor.go(toPage: number - 1)
+        guard let index = editor.document.pageIndex(typed: text) else { return }
+        editor.go(toPage: index)
         onDone()
     }
 }

@@ -65,8 +65,10 @@ Island {
             font.features: { "tnum": 1 }
             color: Theme.text
             padding: 0
-            validator: IntValidator { bottom: 1; top: Math.max(1, island.document.pageCount) }
-            text: String(island.view.currentPage + 1)
+            // A label as printed ("iv"), or a place counted from 1.
+            readonly property string shown: island.document.pageLabel(island.view.currentPage,
+                                                                       island.document.layoutRevision)
+            text: shown
             // No box of its own over the fraction bar: a light one under the pointer, or
             // while typing, says it can be typed in.
             background: Rectangle {
@@ -74,17 +76,17 @@ Island {
                 color: input.activeFocus || input.hovered ? Theme.hover : "transparent"
             }
             onAccepted: {
-                const page = parseInt(text) - 1
-                if (page >= 0 && page < island.document.pageCount)
+                const page = island.document.pageForLabel(text)
+                if (page >= 0)
                     island.view.jumpTo(page)
-                text = Qt.binding(() => String(island.view.currentPage + 1))
+                text = Qt.binding(() => input.shown)
                 island.view.forceActiveFocus()
             }
-            onActiveFocusChanged: if (!activeFocus) text = Qt.binding(() => String(island.view.currentPage + 1))
+            onActiveFocusChanged: if (!activeFocus) text = Qt.binding(() => input.shown)
             Keys.onEscapePressed: island.view.forceActiveFocus()
             ToolTip.visible: hovered && !activeFocus
             ToolTip.delay: 600
-            ToolTip.text: qsTr("Page %1 of %2").arg(island.view.currentPage + 1).arg(island.document.pageCount)
+            ToolTip.text: island.document.pageDescription(island.view.currentPage, island.document.layoutRevision)
         }
         // The fraction bar.
         Rectangle {

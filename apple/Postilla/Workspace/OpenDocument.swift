@@ -50,7 +50,10 @@ final class OpenDocument: ObservableObject, Identifiable {
 
     /// Saves the file as an incremental update (see `FileBridge`); nil for untitled
     /// documents, and files it can't match.
-    private var bridge: FileBridge?
+    private var bridge: FileBridge? {
+        // The pages' numbers are the file's.
+        didSet { editor.numberingFile = bridge }
+    }
     /// Why there's no bridge for the file.
     private var bridgeProblem: String?
     /// The file was signed when read. Its signatures stay valid for the part they sign
@@ -141,6 +144,7 @@ final class OpenDocument: ObservableObject, Identifiable {
             bridgeProblem = error.localizedDescription
             FileBridge.log.notice("\(url.lastPathComponent, privacy: .private) will be saved whole: \(error.localizedDescription, privacy: .public)")
         }
+        editor.numberingFile = bridge
     }
 
     /// A new document with no file yet, showing `pdf`. It counts as unsaved.
@@ -420,6 +424,8 @@ final class OpenDocument: ObservableObject, Identifiable {
             self.bridge = nil
             bridgeProblem = error.localizedDescription
         }
+        // As saved: without the numbering if the pages' order changed.
+        editor.refreshPageLabels()
     }
 
     /// Safe save: write a temporary copy, then swap it in. If the sandbox doesn't allow
